@@ -303,15 +303,18 @@ class CyberAudioEngine {
     }
 
     private fun runLoop() {
-        val sampleRate = 22050
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(2048)
+        var track: AudioTrack? = null
+        try {
+            val sampleRate = 44100
+            val rawMinBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (rawMinBuf <= 0) return
+            val bufBytes = (rawMinBuf * 2).coerceAtLeast(4096)
 
-        val track = try {
-            AudioTrack.Builder()
+            val built = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_GAME)
@@ -325,20 +328,18 @@ class CyberAudioEngine {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf * 2)
+                .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        } catch (_: Throwable) {
-            return
-        }
 
-        try {
-            track.play()
-        } catch (_: Throwable) {
-            return
-        }
+            if (built.state != AudioTrack.STATE_INITIALIZED) {
+                built.release()
+                return
+            }
+            track = built
+            built.play()
 
-        val chunkSize = 512
+            val chunkSize = 1024
         val pcm = ShortArray(chunkSize)
         val voices = ArrayList<Voice>(16)
         val dt = 1f / sampleRate
@@ -386,7 +387,7 @@ class CyberAudioEngine {
                 pcm.fill(0.toShort())
                 voices.clear()
                 try {
-                    track.write(pcm, 0, chunkSize)
+                    built.write(pcm, 0, chunkSize)
                 } catch (_: Throwable) {
                     break
                 }
@@ -521,16 +522,23 @@ class CyberAudioEngine {
             }
 
             try {
-                track.write(pcm, 0, chunkSize)
+                built.write(pcm, 0, chunkSize)
             } catch (_: Throwable) {
                 break
             }
         }
 
-        try {
-            track.stop()
-            track.release()
         } catch (_: Throwable) {
+            // Audio failure must never crash the game
+        } finally {
+            try {
+                track?.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                track?.release()
+            } catch (_: Throwable) {
+            }
         }
     }
 }
@@ -2546,7 +2554,7 @@ class GameEngine(private val appContext: Context) {
 
         // 5. Optional Neon Rain Overlay
         if (rainEnabled) {
-            val tick = (rainTick * 90f).toInt()
+            val tick = ((rainTick * 90f).toInt()) and 0x7FFF
             for (i in 0 until 45) {
                 val rx = (i * 47 + tick * 2) % rw
                 val ry = (i * 31 + tick * 5) % (rh - 6)
@@ -2769,6 +2777,7 @@ class GameEngine(private val appContext: Context) {
     }
 
     private fun loadProgress() {
+        try {
         val sp = appContext.getSharedPreferences("cyberdoom_save", Context.MODE_PRIVATE)
         if (!sp.contains("credits")) return
         credits = sp.getInt("credits", 450)
@@ -2787,5 +2796,7 @@ class GameEngine(private val appContext: Context) {
             c.equipped = sp.getBoolean("c_e_${c.id}", c.equipped)
         }
         for (g in gangs) g.rep = sp.getInt("g_${g.id.name}", g.rep)
+        } catch (_: Throwable) {
+        }
     }
 }
