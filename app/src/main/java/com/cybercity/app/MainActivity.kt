@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,12 +33,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -65,54 +69,111 @@ import kotlin.math.sin
 private enum class ActiveModal { NONE, RIPPERDOC, SHOP, GANGS, QUICKHACK }
 
 class MainActivity : ComponentActivity() {
-    private lateinit var engine: GameEngine
+    private var engine: GameEngine? = null
     private val hudState = mutableStateOf(HudSnapshot())
+    private val crashLogState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        hideSystemBars()
-        engine = GameEngine(applicationContext)
-        hudState.value = engine.buildSnapshot()
+
+        try {
+            val eng = GameEngine(applicationContext)
+            engine = eng
+            hudState.value = eng.buildSnapshot()
+        } catch (t: Throwable) {
+            crashLogState.value = t.stackTraceToString()
+        }
 
         setContent {
-            CyberDoomRoot(
-                engine = engine,
-                hud = hudState.value,
-                onSyncHud = { hudState.value = engine.buildSnapshot() }
-            )
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                val err = crashLogState.value
+                val eng = engine
+                if (err != null || eng == null) {
+                    CrashFallbackScreen(err ?: "Engine failed to initialize")
+                } else {
+                    CyberDoomRoot(
+                        engine = eng,
+                        hud = hudState.value,
+                        onSyncHud = {
+                            try {
+                                hudState.value = eng.buildSnapshot()
+                            } catch (t: Throwable) {
+                                crashLogState.value = t.stackTraceToString()
+                            }
+                        },
+                        onError = { t ->
+                            crashLogState.value = t.stackTraceToString()
+                        }
+                    )
+                }
+            }
         }
+
+        // Hide system bars safely AFTER DecorView & Compose content are attached
+        window.decorView.post { hideSystemBarsSafely() }
     }
 
     override fun onResume() {
         super.onResume()
-        hideSystemBars()
-        engine.audio.start()
+        window.decorView.post { hideSystemBarsSafely() }
+        try {
+            engine?.audio?.start()
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        engine.fireHeld = false
-        engine.moveForwardInput = 0f
-        engine.moveStrafeInput = 0f
-        engine.saveProgress()
-        engine.audio.stop()
+        try {
+            engine?.let { eng ->
+                eng.fireHeld = false
+                eng.moveForwardInput = 0f
+                eng.moveStrafeInput = 0f
+                eng.saveProgress()
+                eng.audio.stop()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBarsSafely()
     }
 
     @Suppress("DEPRECATION")
-    private fun hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { ctrl ->
-                ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    private fun hideSystemBarsSafely() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let { ctrl ->
+                    ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    )
             }
-        } else {
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                )
+        } catch (_: Throwable) {
         }
+    }
+}
+
+@Composable
+private fun CrashFallbackScreen(trace: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF14070C))
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Text("שגיאה בהרצת המשחק (Crash Log):", color = Color(0xFFFF5252), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(trace, color = Color.White, fontSize = 11.sp)
     }
 }
 
@@ -121,7 +182,8 @@ class MainActivity : ComponentActivity() {
 class GameCanvasView(
     context: Context,
     private val engine: GameEngine,
-    private val onHudUpdate: () -> Unit
+    private val onHudUpdate: () -> Unit,
+    private val onError: (Throwable) -> Unit
 ) : View(context) {
 
     private val nearestPaint = Paint(0).apply {
@@ -135,6 +197,7 @@ class GameCanvasView(
     private var hudAccumSec = 0f
     private var lastRev = -1
     private var attached = false
+    private var failed = false
 
     // Multi-touch state: Left thumb = Joystick, Right thumb = Look/Aim
     private var movePointerId = -1
@@ -148,22 +211,27 @@ class GameCanvasView(
 
     private val frameRunnable = object : Runnable {
         override fun run() {
-            if (!attached) return
-            val now = System.nanoTime()
-            val dt = ((now - lastTimeNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-            lastTimeNs = now
+            if (!attached || failed) return
+            try {
+                val now = System.nanoTime()
+                val dt = ((now - lastTimeNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastTimeNs = now
 
-            engine.update(dt)
-            engine.renderFrame()
-            invalidate()
+                engine.update(dt)
+                engine.renderFrame()
+                invalidate()
 
-            hudAccumSec += dt
-            if (hudAccumSec >= 0.065f || lastRev != engine.snapshotRevision) {
-                hudAccumSec = 0f
-                lastRev = engine.snapshotRevision
-                onHudUpdate()
+                hudAccumSec += dt
+                if (hudAccumSec >= 0.065f || lastRev != engine.snapshotRevision) {
+                    hudAccumSec = 0f
+                    lastRev = engine.snapshotRevision
+                    onHudUpdate()
+                }
+                postOnAnimation(this)
+            } catch (t: Throwable) {
+                failed = true
+                onError(t)
             }
-            postOnAnimation(this)
         }
     }
 
@@ -182,11 +250,17 @@ class GameCanvasView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        dstRect.set(0, 0, width, height)
-        canvas.drawBitmap(engine.frameBitmap, null, dstRect, nearestPaint)
+        if (width <= 0 || height <= 0 || failed) return
+        try {
+            dstRect.set(0, 0, width, height)
+            canvas.drawBitmap(engine.frameBitmap, null, dstRect, nearestPaint)
 
-        drawRadarMinimap(canvas)
-        drawVirtualJoystick(canvas)
+            drawRadarMinimap(canvas)
+            drawVirtualJoystick(canvas)
+        } catch (t: Throwable) {
+            failed = true
+            onError(t)
+        }
     }
 
     private fun drawRadarMinimap(canvas: Canvas) {
@@ -195,7 +269,6 @@ class GameCanvasView(
         val top = height * 0.135f
         val cell = mapPx / engine.mapW
 
-        // Frame background
         uiPaint.style = Paint.Style.FILL
         uiPaint.color = 0xB8080D18.toInt()
         canvas.drawRoundRect(left - 5f, top - 5f, left + mapPx + 5f, top + mapPx + 5f, 10f, 10f, uiPaint)
@@ -204,7 +277,6 @@ class GameCanvasView(
         uiPaint.color = 0xFF00E5FF.toInt()
         canvas.drawRoundRect(left - 5f, top - 5f, left + mapPx + 5f, top + mapPx + 5f, 10f, 10f, uiPaint)
 
-        // Walls
         uiPaint.style = Paint.Style.FILL
         for (y in 0 until engine.mapH) {
             for (x in 0 until engine.mapW) {
@@ -227,7 +299,6 @@ class GameCanvasView(
             }
         }
 
-        // Stations
         for (st in engine.stations) {
             uiPaint.color = when (st.type) {
                 StationType.RIPPERDOC -> 0xFF00E5FF.toInt()
@@ -240,7 +311,6 @@ class GameCanvasView(
             canvas.drawRect(sx - 4f, sy - 4f, sx + 4f, sy + 4f, uiPaint)
         }
 
-        // Active Gig pulsing marker
         if (!engine.activeGig.completed) {
             val gx = left + engine.activeGig.targetX * cell
             val gy = top + engine.activeGig.targetY * cell
@@ -252,14 +322,12 @@ class GameCanvasView(
             canvas.drawCircle(gx, gy, 3.2f, uiPaint)
         }
 
-        // Pickups
         uiPaint.style = Paint.Style.FILL
         uiPaint.color = 0xFFFFD600.toInt()
         for (pk in engine.pickups) {
             canvas.drawCircle(left + pk.x * cell, top + pk.y * cell, 2.5f, uiPaint)
         }
 
-        // Enemies & Civilians
         for (e in engine.entities) {
             if (!e.alive) continue
             uiPaint.color = when (e.role) {
@@ -272,7 +340,6 @@ class GameCanvasView(
             canvas.drawCircle(left + e.x * cell, top + e.y * cell, rad, uiPaint)
         }
 
-        // Player position & look direction arrow
         val px = left + engine.playerX * cell
         val py = top + engine.playerY * cell
         uiPaint.color = 0xFFFFFFFF.toInt()
@@ -385,7 +452,8 @@ private val NeonRed = Color(0xFFFF1744)
 private fun CyberDoomRoot(
     engine: GameEngine,
     hud: HudSnapshot,
-    onSyncHud: () -> Unit
+    onSyncHud: () -> Unit,
+    onError: (Throwable) -> Unit
 ) {
     var modal by remember { mutableStateOf(ActiveModal.NONE) }
 
@@ -394,11 +462,11 @@ private fun CyberDoomRoot(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                GameCanvasView(ctx, engine, onSyncHud)
+                GameCanvasView(ctx, engine, onSyncHud, onError)
             }
         )
 
-        // 2. Top Cyberpunk Status Bar
+        // 2. Top Cyberpunk Status Bar (horizontally scrollable for any screen width)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Row(
                 modifier = Modifier
@@ -406,68 +474,59 @@ private fun CyberDoomRoot(
                     .align(Alignment.TopCenter)
                     .background(CyberBg)
                     .border(1.dp, NeonCyan.copy(alpha = 0.55f))
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Player Vitals (HP, RAM, Sandevistan)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VitalBar("HP ${hud.hp}/${hud.maxHp}", hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1), NeonRed)
-                    VitalBar("RAM ${hud.ram.toInt()}/${hud.maxRam.toInt()}", hud.ram / hud.maxRam.coerceAtLeast(1f), NeonCyan)
-                    VitalBar(
-                        if (hud.sandyActive) "SANDY!" else "SANDY",
-                        hud.sandyCharge,
-                        if (hud.sandyActive) NeonGreen else NeonYellow
-                    )
+                VitalBar("HP ${hud.hp}/${hud.maxHp}", hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1), NeonRed)
+                VitalBar("RAM ${hud.ram.toInt()}/${hud.maxRam.toInt()}", hud.ram / hud.maxRam.coerceAtLeast(1f), NeonCyan)
+                VitalBar(
+                    if (hud.sandyActive) "SANDY!" else "SANDY",
+                    hud.sandyCharge,
+                    if (hud.sandyActive) NeonGreen else NeonYellow
+                )
+                Text(
+                    text = "${hud.credits} €$",
+                    color = NeonYellow,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "SC ${hud.streetCred}",
+                    color = NeonGreen,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (hud.wantedStars > 0) {
                     Text(
-                        text = "${hud.credits} €$",
-                        color = NeonYellow,
-                        fontSize = 13.sp,
+                        text = "${"★".repeat(hud.wantedStars)} ${hud.wantedPhase.labelHe}",
+                        color = NeonRed,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
-                    Text(
-                        text = "SC ${hud.streetCred}",
-                        color = NeonGreen,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (hud.wantedStars > 0) {
-                        Text(
-                            text = "${"★".repeat(hud.wantedStars)} ${hud.wantedPhase.labelHe}",
-                            color = NeonRed,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
                 }
 
-                // Menu & Utility Buttons + Mute
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    TopChip("Ripperdoc", NeonCyan) { modal = ActiveModal.RIPPERDOC }
-                    TopChip("חנות", NeonYellow) { modal = ActiveModal.SHOP }
-                    TopChip("כנופיות", NeonPink) { modal = ActiveModal.GANGS }
-                    TopChip("משימה+", NeonGreen) {
-                        engine.startNextGig()
-                        onSyncHud()
-                    }
-                    TopChip("+אויב", NeonRed) {
-                        engine.spawnTestEnemyWave()
-                        onSyncHud()
-                    }
-                    TopChip(if (hud.rainEnabled) "${hud.timeOfDayStr} 🌧" else "${hud.timeOfDayStr} ☀", Color(0xFFB0BEC5)) {
-                        engine.toggleRain()
-                        onSyncHud()
-                    }
-                    TopChip(if (hud.muted) "🔇 מושתק" else "🔊 סאונד", if (hud.muted) NeonRed else NeonCyan) {
-                        engine.toggleMute()
-                        onSyncHud()
-                    }
+                Spacer(Modifier.width(4.dp))
+
+                TopChip("Ripperdoc", NeonCyan) { modal = ActiveModal.RIPPERDOC }
+                TopChip("חנות", NeonYellow) { modal = ActiveModal.SHOP }
+                TopChip("כנופיות", NeonPink) { modal = ActiveModal.GANGS }
+                TopChip("משימה+", NeonGreen) {
+                    engine.startNextGig()
+                    onSyncHud()
+                }
+                TopChip("+אויב", NeonRed) {
+                    engine.spawnTestEnemyWave()
+                    onSyncHud()
+                }
+                TopChip(if (hud.rainEnabled) "${hud.timeOfDayStr} 🌧" else "${hud.timeOfDayStr} ☀", Color(0xFFB0BEC5)) {
+                    engine.toggleRain()
+                    onSyncHud()
+                }
+                TopChip(if (hud.muted) "🔇 מושתק" else "🔊 סאונד", if (hud.muted) NeonRed else NeonCyan) {
+                    engine.toggleMute()
+                    onSyncHud()
                 }
             }
         }
@@ -563,7 +622,7 @@ private fun CyberDoomRoot(
             }
         }
 
-        // 5. Right-Side FPS Action Cluster (FIRE, RELOAD, DASH, SANDEVISTAN, HACK, SWITCH, MEDKIT)
+        // 5. Right-Side FPS Action Cluster
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -571,7 +630,6 @@ private fun CyberDoomRoot(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Weapon & Ammo pill
             Box(
                 modifier = Modifier
                     .background(CyberBg, RoundedCornerShape(6.dp))
@@ -589,7 +647,6 @@ private fun CyberDoomRoot(
                 )
             }
 
-            // Secondary abilities row
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionCircle("ריפוי\n(${hud.medkits})", NeonGreen, 48) {
                     engine.useMedkit()
@@ -614,7 +671,6 @@ private fun CyberDoomRoot(
                 }
             }
 
-            // Primary combat row: SANDY, DASH, RELOAD, BIG FIRE
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -640,7 +696,6 @@ private fun CyberDoomRoot(
                     onSyncHud()
                 }
 
-                // Hold-to-fire Neon Red Trigger
                 Box(
                     modifier = Modifier
                         .size(74.dp)
@@ -683,7 +738,7 @@ private fun CyberDoomRoot(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.84f)
+                            .fillMaxWidth(0.86f)
                             .fillMaxHeight(0.86f)
                             .clip(RoundedCornerShape(14.dp))
                             .background(CyberPanel)
@@ -734,17 +789,34 @@ private fun CyberDoomRoot(
 }
 
 @Composable
+private fun NeonProgressBar(progress: Float, color: Color, modifier: Modifier = Modifier) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color(0xFF1F2A3E))
+    ) {
+        if (clamped > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clamped)
+                    .fillMaxHeight()
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
 private fun VitalBar(label: String, progress: Float, color: Color) {
-    Column(modifier = Modifier.width(86.dp)) {
+    Column(modifier = Modifier.width(82.dp)) {
         Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
+        NeonProgressBar(
+            progress = progress,
+            color = color,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(5.dp)
-                .clip(RoundedCornerShape(3.dp)),
-            color = color,
-            trackColor = Color(0xFF1F2A3E)
         )
     }
 }
@@ -759,7 +831,7 @@ private fun TopChip(label: String, borderCol: Color, onClick: () -> Unit) {
             .clickable { onClick() }
             .padding(horizontal = 7.dp, vertical = 4.dp)
     ) {
-        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -785,7 +857,7 @@ private fun ActionCircle(label: String, borderCol: Color, sizeDp: Int, onClick: 
     }
 }
 
-// ==================== RIPPERDOC MODAL (DIRECT UPGRADES + 11 CYBERWARE SLOTS) ====================
+// ==================== RIPPERDOC MODAL ====================
 
 @Composable
 private fun RipperdocModal(
@@ -818,7 +890,6 @@ private fun RipperdocModal(
 
         Spacer(Modifier.height(8.dp))
 
-        // Direct Upgrades from Stage 4: Max HP, Max RAM, Sandevistan Recharge Speed
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1085,14 +1156,12 @@ private fun GangsModal(
                     }
                     Text("${g.id.styleHe} • הנחת מסחר: ${g.discountPercent}%", color = Color(0xFFB0BEC5), fontSize = 11.sp)
                     Spacer(Modifier.height(5.dp))
-                    LinearProgressIndicator(
-                        progress = { ((g.rep + 100f) / 200f).coerceIn(0f, 1f) },
+                    NeonProgressBar(
+                        progress = (g.rep + 100f) / 200f,
+                        color = Color(g.id.colorInt),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = Color(g.id.colorInt),
-                        trackColor = Color(0xFF263248)
                     )
                 }
             }
