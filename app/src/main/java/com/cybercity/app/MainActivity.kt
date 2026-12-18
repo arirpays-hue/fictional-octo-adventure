@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,13 +62,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private enum class ActiveModal { NONE, RIPPERDOC, SHOP, GANGS, QUICKHACK }
+private enum class ActiveModal { NONE, RIPPERDOC, SHOP, GARAGE, GANGS, QUICKHACK }
 
 class MainActivity : ComponentActivity() {
     private var engine: GameEngine? = null
@@ -109,7 +112,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Hide system bars safely AFTER DecorView & Compose content are attached
         window.decorView.post { hideSystemBarsSafely() }
     }
 
@@ -177,8 +179,6 @@ private fun CrashFallbackScreen(trace: String) {
     }
 }
 
-// ==================== MULTI-TOUCH DOOM RENDER VIEW + RADAR MINIMAP ====================
-
 class GameCanvasView(
     context: Context,
     private val engine: GameEngine,
@@ -186,11 +186,18 @@ class GameCanvasView(
     private val onError: (Throwable) -> Unit
 ) : View(context) {
 
+    @Volatile var joystickOnRight: Boolean = true
+
     private val nearestPaint = Paint(0).apply {
         isFilterBitmap = false
         isAntiAlias = false
     }
     private val uiPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xAA00E5FF.toInt()
+        textAlign = Paint.Align.CENTER
+        textSize = 24f
+    }
     private val dstRect = Rect()
 
     private var lastTimeNs = System.nanoTime()
@@ -199,7 +206,6 @@ class GameCanvasView(
     private var attached = false
     private var failed = false
 
-    // Multi-touch state: Left thumb = Joystick, Right thumb = Look/Aim
     private var movePointerId = -1
     private var joyBaseX = 0f
     private var joyBaseY = 0f
@@ -264,9 +270,9 @@ class GameCanvasView(
     }
 
     private fun drawRadarMinimap(canvas: Canvas) {
-        val mapPx = min(width, height) * 0.23f
+        val mapPx = min(width, height) * 0.24f
         val left = 18f
-        val top = height * 0.135f
+        val top = height * 0.19f
         val cell = mapPx / engine.mapW
 
         uiPaint.style = Paint.Style.FILL
@@ -308,7 +314,8 @@ class GameCanvasView(
             }
             val sx = left + st.x * cell
             val sy = top + st.y * cell
-            canvas.drawRect(sx - 4f, sy - 4f, sx + 4f, sy + 4f, uiPaint)
+            val half = if (st.type == StationType.VEHICLE) 5.5f else 4f
+            canvas.drawRect(sx - half, sy - half, sx + half, sy + half, uiPaint)
         }
 
         if (!engine.activeGig.completed) {
@@ -356,41 +363,61 @@ class GameCanvasView(
     }
 
     private fun drawVirtualJoystick(canvas: Canvas) {
-        val radius = min(width, height) * 0.145f
-        val bx = if (movePointerId != -1) joyBaseX else width * 0.12f
-        val by = if (movePointerId != -1) joyBaseY else height * 0.77f
+        val radius = min(width, height) * 0.165f
+        val defaultX = if (joystickOnRight) width * 0.87f else width * 0.13f
+        val defaultY = height * 0.72f
+        val bx = if (movePointerId != -1) joyBaseX else defaultX
+        val by = if (movePointerId != -1) joyBaseY else defaultY
         val kx = if (movePointerId != -1) joyCurX else bx
         val ky = if (movePointerId != -1) joyCurY else by
 
         uiPaint.style = Paint.Style.FILL
-        uiPaint.color = if (movePointerId != -1) 0x3300E5FF else 0x2200E5FF
+        uiPaint.color = if (movePointerId != -1) 0x3800E5FF else 0x2600E5FF
         canvas.drawCircle(bx, by, radius, uiPaint)
 
         uiPaint.style = Paint.Style.STROKE
-        uiPaint.strokeWidth = 3f
-        uiPaint.color = if (movePointerId != -1) 0xCC00E5FF.toInt() else 0x6600E5FF
+        uiPaint.strokeWidth = 3.5f
+        uiPaint.color = if (movePointerId != -1) 0xEE00E5FF.toInt() else 0xAA00E5FF.toInt()
         canvas.drawCircle(bx, by, radius, uiPaint)
 
+        arrowPaint.textSize = radius * 0.24f
+        canvas.drawText("▲", bx, by - radius * 0.62f, arrowPaint)
+        canvas.drawText("▼", bx, by + radius * 0.78f, arrowPaint)
+        canvas.drawText("◄", bx - radius * 0.68f, by + radius * 0.08f, arrowPaint)
+        canvas.drawText("►", bx + radius * 0.68f, by + radius * 0.08f, arrowPaint)
+
         uiPaint.style = Paint.Style.FILL
-        uiPaint.color = if (movePointerId != -1) 0xDD00E5FF.toInt() else 0x8800E5FF.toInt()
-        canvas.drawCircle(kx, ky, radius * 0.38f, uiPaint)
+        uiPaint.color = if (movePointerId != -1) 0xEE00E5FF.toInt() else 0xBB00E5FF.toInt()
+        canvas.drawCircle(kx, ky, radius * 0.36f, uiPaint)
+        uiPaint.style = Paint.Style.STROKE
+        uiPaint.strokeWidth = 2.5f
+        uiPaint.color = 0xFFFFFFFF.toInt()
+        canvas.drawCircle(kx, ky, radius * 0.36f, uiPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val radius = (min(width, height) * 0.145f).coerceAtLeast(60f)
+        val radius = (min(width, height) * 0.165f).coerceAtLeast(65f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                engine.audio.start()
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
                 val x = event.getX(idx)
                 val y = event.getY(idx)
-                if (x < width * 0.45f && movePointerId == -1) {
+
+                val inJoyZone = if (joystickOnRight) {
+                    x > width * 0.64f && y > height * 0.36f
+                } else {
+                    x < width * 0.36f && y > height * 0.36f
+                }
+
+                if (inJoyZone && movePointerId == -1) {
                     movePointerId = pid
                     joyBaseX = x
                     joyBaseY = y
                     joyCurX = x
                     joyCurY = y
-                } else if (x >= width * 0.45f && lookPointerId == -1) {
+                } else if (lookPointerId == -1) {
                     lookPointerId = pid
                     lastLookX = x
                 }
@@ -438,8 +465,6 @@ class GameCanvasView(
     }
 }
 
-// ==================== JETPACK COMPOSE CYBERPUNK HUD & MODALS ====================
-
 private val CyberBg = Color(0xCC0B101D)
 private val CyberPanel = Color(0xEE0D1324)
 private val NeonCyan = Color(0xFF00E5FF)
@@ -456,330 +481,398 @@ private fun CyberDoomRoot(
     onError: (Throwable) -> Unit
 ) {
     var modal by remember { mutableStateOf(ActiveModal.NONE) }
+    var joystickOnRight by remember { mutableStateOf(true) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Live 60FPS Doom Raycaster Canvas + Multi-touch Joystick/Look
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                GameCanvasView(ctx, engine, onSyncHud, onError)
-            }
-        )
-
-        // 2. Top Cyberpunk Status Bar (horizontally scrollable for any screen width)
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(CyberBg)
-                    .border(1.dp, NeonCyan.copy(alpha = 0.55f))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VitalBar("HP ${hud.hp}/${hud.maxHp}", hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1), NeonRed)
-                VitalBar("RAM ${hud.ram.toInt()}/${hud.maxRam.toInt()}", hud.ram / hud.maxRam.coerceAtLeast(1f), NeonCyan)
-                VitalBar(
-                    if (hud.sandyActive) "SANDY!" else "SANDY",
-                    hud.sandyCharge,
-                    if (hud.sandyActive) NeonGreen else NeonYellow
-                )
-                Text(
-                    text = "${hud.credits} €$",
-                    color = NeonYellow,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "SC ${hud.streetCred}",
-                    color = NeonGreen,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                if (hud.wantedStars > 0) {
-                    Text(
-                        text = "${"★".repeat(hud.wantedStars)} ${hud.wantedPhase.labelHe}",
-                        color = NeonRed,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
-                TopChip("Ripperdoc", NeonCyan) { modal = ActiveModal.RIPPERDOC }
-                TopChip("חנות", NeonYellow) { modal = ActiveModal.SHOP }
-                TopChip("כנופיות", NeonPink) { modal = ActiveModal.GANGS }
-                TopChip("משימה+", NeonGreen) {
-                    engine.startNextGig()
-                    onSyncHud()
-                }
-                TopChip("+אויב", NeonRed) {
-                    engine.spawnTestEnemyWave()
-                    onSyncHud()
-                }
-                TopChip(if (hud.rainEnabled) "${hud.timeOfDayStr} 🌧" else "${hud.timeOfDayStr} ☀", Color(0xFFB0BEC5)) {
-                    engine.toggleRain()
-                    onSyncHud()
-                }
-                TopChip(if (hud.muted) "🔇 מושתק" else "🔊 סאונד", if (hud.muted) NeonRed else NeonCyan) {
-                    engine.toggleMute()
-                    onSyncHud()
-                }
-            }
+    LaunchedEffect(modal) {
+        engine.paused = (modal != ActiveModal.NONE)
+        if (modal != ActiveModal.NONE) {
+            engine.fireHeld = false
+            engine.moveForwardInput = 0f
+            engine.moveStrafeInput = 0f
         }
+    }
 
-        // 3. Active Gig & Target Scanner Banner (Top-Center below bar)
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    GameCanvasView(ctx, engine, onSyncHud, onError).apply {
+                        this.joystickOnRight = joystickOnRight
+                    }
+                },
+                update = { view ->
+                    view.joystickOnRight = joystickOnRight
+                }
+            )
+
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(CyberBg)
+                        .statusBarsPadding()
+                        .border(1.dp, NeonCyan.copy(alpha = 0.50f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VitalBar("HP ${hud.hp}/${hud.maxHp}", hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1), NeonRed)
+                            VitalBar("RAM ${hud.ram.toInt()}/${hud.maxRam.toInt()}", hud.ram / hud.maxRam.coerceAtLeast(1f), NeonCyan)
+                            VitalBar(
+                                if (hud.sandyActive) "SANDY!" else "SANDY",
+                                hud.sandyCharge,
+                                if (hud.sandyActive) NeonGreen else NeonYellow
+                            )
+                            Text("${hud.credits} €$", color = NeonYellow, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("SC ${hud.streetCred}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            TopChip(if (joystickOnRight) "⇄ מתג: ימין" else "⇄ מתג: שמאל", NeonCyan) {
+                                joystickOnRight = !joystickOnRight
+                            }
+                            TopChip(if (hud.rainEnabled) "${hud.timeOfDayStr} 🌧" else "${hud.timeOfDayStr} ☀", Color(0xFFB0BEC5)) {
+                                engine.toggleRain()
+                                onSyncHud()
+                            }
+                            TopChip(if (hud.muted) "🔇" else "🔊", if (hud.muted) NeonRed else NeonCyan) {
+                                engine.toggleMute()
+                                onSyncHud()
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TopChip("Ripperdoc", NeonCyan) { modal = ActiveModal.RIPPERDOC }
+                        TopChip("חנות", NeonYellow) { modal = ActiveModal.SHOP }
+                        TopChip("רכבים (${hud.activeVehicle.titleHe.substringBefore(" ")})", NeonGreen) { modal = ActiveModal.GARAGE }
+                        TopChip("כנופיות", NeonPink) { modal = ActiveModal.GANGS }
+                        TopChip("משימה+", NeonGreen) {
+                            engine.startNextGig()
+                            onSyncHud()
+                        }
+                        TopChip("+אויב", NeonRed) {
+                            engine.spawnTestEnemyWave()
+                            onSyncHud()
+                        }
+                        if (hud.inVehicle) {
+                            Text(
+                                text = "מהירות: ${hud.vehicleSpeedKmh} קמ\"ש${if (hud.nitroActive) " 🔥NITRO" else ""}",
+                                color = NeonYellow,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 60.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .background(CyberBg, RoundedCornerShape(6.dp))
+                                .border(1.dp, NeonGreen.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 9.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "${hud.activeGigTitle}  [${hud.activeGigProgress}]",
+                                color = NeonGreen,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (hud.wantedStars > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xDD2A0610), RoundedCornerShape(6.dp))
+                                    .border(1.dp, NeonRed, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${"★".repeat(hud.wantedStars)} ${hud.wantedPhase.labelHe}",
+                                    color = NeonRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+
+                    if (hud.targetedEnemyName != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xCC220814), RoundedCornerShape(4.dp))
+                                .border(1.dp, NeonPink, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "יעד: ${hud.targetedEnemyName} • HP ${hud.targetedEnemyHp}/${hud.targetedEnemyMaxHp}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (hud.toastText.isNotEmpty()) {
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xDD0A1220), RoundedCornerShape(6.dp))
+                                .border(1.dp, Color(hud.toastAccent), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 11.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = hud.toastText,
+                                color = Color(hud.toastAccent),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hud.inVehicle || hud.nearStation != null) {
+                val label = when {
+                    hud.inVehicle -> "צא מ-${hud.activeVehicle.titleHe}"
+                    hud.nearStation == StationType.RIPPERDOC -> "פתח מרפאת Ripperdoc"
+                    hud.nearStation == StationType.SHOP -> "פתח שוק שחור / חנות"
+                    hud.nearStation == StationType.TERMINAL -> "פרוץ לטרמינל (3 RAM)"
+                    hud.nearStation == StationType.VEHICLE -> "היכנס ל-${hud.activeVehicle.titleHe}"
+                    else -> ""
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xEE0B1E2E))
+                        .border(2.dp, NeonYellow, RoundedCornerShape(10.dp))
+                        .clickable {
+                            when {
+                                hud.inVehicle -> engine.toggleVehicle()
+                                hud.nearStation == StationType.RIPPERDOC -> modal = ActiveModal.RIPPERDOC
+                                hud.nearStation == StationType.SHOP -> modal = ActiveModal.SHOP
+                                hud.nearStation == StationType.TERMINAL -> engine.castQuickhack(QuickhackType.TERMINAL_BREACH)
+                                hud.nearStation == StationType.VEHICLE -> engine.toggleVehicle()
+                            }
+                            onSyncHud()
+                        }
+                        .padding(horizontal = 15.dp, vertical = 7.dp)
+                ) {
+                    Text(label, color = NeonYellow, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            val buttonsAlignment = if (joystickOnRight) Alignment.BottomStart else Alignment.BottomEnd
+            val buttonsHorizAlign = if (joystickOnRight) Alignment.Start else Alignment.End
+
             Column(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 42.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .align(buttonsAlignment)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalAlignment = buttonsHorizAlign,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .background(CyberBg, RoundedCornerShape(6.dp))
-                        .border(1.dp, NeonGreen.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .border(1.dp, NeonCyan.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 9.dp, vertical = 2.dp)
                 ) {
+                    val ammoStr = if (hud.weaponType == WeaponType.MANTIS_BLADES) "קפא\"פ"
+                    else if (hud.reloading) "טוען..."
+                    else "${hud.ammoInMag} / ${hud.reserveAmmo}"
                     Text(
-                        text = "${hud.activeGigTitle}  [${hud.activeGigProgress}]",
-                        color = NeonGreen,
+                        text = "${hud.weaponName}  •  $ammoStr",
+                        color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                if (hud.targetedEnemyName != null) {
-                    Spacer(Modifier.height(3.dp))
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xCC220814), RoundedCornerShape(4.dp))
-                            .border(1.dp, NeonPink, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "יעד: ${hud.targetedEnemyName} • HP ${hud.targetedEnemyHp}/${hud.targetedEnemyMaxHp}",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionCircle("HACK", NeonCyan, 45) {
+                        modal = ActiveModal.QUICKHACK
                     }
-                }
-
-                if (hud.toastText.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xDD0A1220), RoundedCornerShape(6.dp))
-                            .border(1.dp, Color(hud.toastAccent), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = hud.toastText,
-                            color = Color(hud.toastAccent),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Contextual Station / Vehicle Interact Prompt (Bottom-Center)
-        if (hud.inVehicle || hud.nearStation != null) {
-            val label = when {
-                hud.inVehicle -> "צא מהרכב (${hud.vehicleSpeedKmh} קמ\"ש)"
-                hud.nearStation == StationType.RIPPERDOC -> "פתח מרפאת Ripperdoc"
-                hud.nearStation == StationType.SHOP -> "פתח שוק שחור / חנות"
-                hud.nearStation == StationType.TERMINAL -> "פרוץ לטרמינל (3 RAM)"
-                hud.nearStation == StationType.VEHICLE -> "היכנס לרכב סייבר Quadra"
-                else -> ""
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xDD0B1E2E))
-                    .border(2.dp, NeonYellow, RoundedCornerShape(10.dp))
-                    .clickable {
-                        when {
-                            hud.inVehicle -> engine.toggleVehicle()
-                            hud.nearStation == StationType.RIPPERDOC -> modal = ActiveModal.RIPPERDOC
-                            hud.nearStation == StationType.SHOP -> modal = ActiveModal.SHOP
-                            hud.nearStation == StationType.TERMINAL -> engine.castQuickhack(QuickhackType.TERMINAL_BREACH)
-                            hud.nearStation == StationType.VEHICLE -> engine.toggleVehicle()
-                        }
+                    ActionCircle("נשק", Color(0xFFB388FF), 45) {
+                        engine.switchWeapon()
                         onSyncHud()
                     }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(label, color = NeonYellow, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-
-        // 5. Right-Side FPS Action Cluster
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 12.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .background(CyberBg, RoundedCornerShape(6.dp))
-                    .border(1.dp, NeonCyan.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                val ammoStr = if (hud.weaponType == WeaponType.MANTIS_BLADES) "קפא\"פ"
-                else if (hud.reloading) "טוען..."
-                else "${hud.ammoInMag} / ${hud.reserveAmmo}"
-                Text(
-                    text = "${hud.weaponName}  •  $ammoStr",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionCircle("ריפוי\n(${hud.medkits})", NeonGreen, 48) {
-                    engine.useMedkit()
-                    onSyncHud()
-                }
-                ActionCircle("נשק", Color(0xFFB388FF), 48) {
-                    engine.switchWeapon()
-                    onSyncHud()
-                }
-                ActionCircle("HACK", NeonCyan, 48) {
-                    modal = ActiveModal.QUICKHACK
-                }
-                if (hud.hasCamo || hud.hasFaceplate) {
-                    ActionCircle(
-                        if (hud.wantedStars > 0 && hud.hasFaceplate) "FACE" else "CAMO",
-                        NeonPink,
-                        48
-                    ) {
-                        engine.triggerCamoOrFaceplate()
+                    ActionCircle("ריפוי\n(${hud.medkits})", NeonGreen, 45) {
+                        engine.useMedkit()
                         onSyncHud()
                     }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ActionCircle(
-                    if (hud.sandyActive) "SANDY\nON" else "SANDY",
-                    if (hud.sandyActive) NeonGreen else NeonYellow,
-                    54
-                ) {
-                    engine.toggleSandevistan()
-                    onSyncHud()
-                }
-                ActionCircle(
-                    if (hud.dashCooldown > 0.05f) String.format(java.util.Locale.US, "%.1f", hud.dashCooldown) else "DASH",
-                    NeonCyan,
-                    54
-                ) {
-                    engine.triggerDash()
-                    onSyncHud()
-                }
-                ActionCircle("טעינה", Color(0xFFFFAB40), 54) {
-                    engine.triggerReload()
-                    onSyncHud()
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(74.dp)
-                        .clip(CircleShape)
-                        .background(NeonRed.copy(alpha = 0.82f))
-                        .border(3.dp, Color.White, CircleShape)
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                engine.fireHeld = true
-                                engine.triggerFire()
-                                onSyncHud()
-                                waitForUpOrCancellation()
-                                engine.fireHeld = false
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "FIRE\nירי",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 15.sp
-                    )
-                }
-            }
-        }
-
-        // 6. Modals (Ripperdoc, Black Market Shop, Gangs, Quickhack)
-        if (modal != ActiveModal.NONE) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xAA040710))
-                        .clickable { modal = ActiveModal.NONE },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.86f)
-                            .fillMaxHeight(0.86f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CyberPanel)
-                            .border(2.dp, NeonCyan, RoundedCornerShape(14.dp))
-                            .clickable(enabled = false) {}
-                            .padding(14.dp)
-                    ) {
-                        when (modal) {
-                            ActiveModal.RIPPERDOC -> RipperdocModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
-                            ActiveModal.SHOP -> ShopModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
-                            ActiveModal.GANGS -> GangsModal(engine, hud) { modal = ActiveModal.NONE }
-                            ActiveModal.QUICKHACK -> QuickhackModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
-                            ActiveModal.NONE -> {}
-                        }
-                    }
-                }
-            }
-        }
-
-        // 7. Flatline / Respawn Overlay
-        if (hud.playerDead) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xCC1C030A)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("FLATLINED — חוסלת", color = NeonRed, fontSize = 30.sp, fontWeight = FontWeight.Black)
-                        Spacer(Modifier.height(10.dp))
-                        Text("חיסולים: ${hud.kills}  •  יתרה שמורה: ${hud.credits} €$", color = Color.White, fontSize = 15.sp)
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = {
-                                engine.resetTestRoom()
-                                onSyncHud()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                    if (hud.hasCamo || hud.hasFaceplate) {
+                        ActionCircle(
+                            if (hud.wantedStars > 0 && hud.hasFaceplate) "FACE" else "CAMO",
+                            NeonPink,
+                            45
                         ) {
-                            Text("התחדש בחדר הניסיון", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                            engine.triggerCamoOrFaceplate()
+                            onSyncHud()
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    val fireBtn: @Composable () -> Unit = {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(NeonRed.copy(alpha = 0.85f))
+                                .border(3.dp, Color.White, CircleShape)
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        engine.audio.start()
+                                        engine.fireHeld = true
+                                        engine.triggerFire()
+                                        onSyncHud()
+                                        waitForUpOrCancellation()
+                                        engine.fireHeld = false
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "FIRE\nירי",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Black,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+
+                    val reloadBtn: @Composable () -> Unit = {
+                        ActionCircle("טעינה", Color(0xFFFFAB40), 50) {
+                            engine.triggerReload()
+                            onSyncHud()
+                        }
+                    }
+
+                    val dashBtn: @Composable () -> Unit = {
+                        val dashText = if (hud.dashCooldown > 0.05f) {
+                            String.format(Locale.US, "%.1f", hud.dashCooldown)
+                        } else if (hud.inVehicle) {
+                            "NITRO"
+                        } else {
+                            "DASH"
+                        }
+                        ActionCircle(dashText, if (hud.inVehicle) NeonYellow else NeonCyan, 50) {
+                            engine.triggerDash()
+                            onSyncHud()
+                        }
+                    }
+
+                    val sandyBtn: @Composable () -> Unit = {
+                        ActionCircle(
+                            if (hud.sandyActive) "SANDY\nON" else "SANDY",
+                            if (hud.sandyActive) NeonGreen else NeonYellow,
+                            50
+                        ) {
+                            engine.toggleSandevistan()
+                            onSyncHud()
+                        }
+                    }
+
+                    if (joystickOnRight) {
+                        fireBtn(); reloadBtn(); dashBtn(); sandyBtn()
+                    } else {
+                        sandyBtn(); dashBtn(); reloadBtn(); fireBtn()
+                    }
+                }
+            }
+
+            if (modal != ActiveModal.NONE) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xAA040710))
+                            .clickable { modal = ActiveModal.NONE },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .fillMaxHeight(0.88f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CyberPanel)
+                                .border(2.dp, NeonCyan, RoundedCornerShape(14.dp))
+                                .clickable(enabled = false) {}
+                                .padding(14.dp)
+                        ) {
+                            when (modal) {
+                                ActiveModal.RIPPERDOC -> RipperdocModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
+                                ActiveModal.SHOP -> ShopModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
+                                ActiveModal.GARAGE -> GarageModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
+                                ActiveModal.GANGS -> GangsModal(engine, hud) { modal = ActiveModal.NONE }
+                                ActiveModal.QUICKHACK -> QuickhackModal(engine, hud, onSyncHud) { modal = ActiveModal.NONE }
+                                ActiveModal.NONE -> {}
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hud.playerDead) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xCC1C030A)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("FLATLINED — חוסלת", color = NeonRed, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                            Spacer(Modifier.height(10.dp))
+                            Text("חיסולים: ${hud.kills}  •  יתרה שמורה: ${hud.credits} €$", color = Color.White, fontSize = 15.sp)
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    engine.resetTestRoom()
+                                    onSyncHud()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                            ) {
+                                Text("התחדש בחדר הניסיון (עם תחמושת מלאה)", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                     }
                 }
@@ -809,7 +902,7 @@ private fun NeonProgressBar(progress: Float, color: Color, modifier: Modifier = 
 
 @Composable
 private fun VitalBar(label: String, progress: Float, color: Color) {
-    Column(modifier = Modifier.width(82.dp)) {
+    Column(modifier = Modifier.width(78.dp)) {
         Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         NeonProgressBar(
             progress = progress,
@@ -829,9 +922,9 @@ private fun TopChip(label: String, borderCol: Color, onClick: () -> Unit) {
             .background(Color(0xCC11192E))
             .border(1.dp, borderCol, RoundedCornerShape(6.dp))
             .clickable { onClick() }
-            .padding(horizontal = 7.dp, vertical = 4.dp)
+            .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
-        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -857,7 +950,103 @@ private fun ActionCircle(label: String, borderCol: Color, sizeDp: Int, onClick: 
     }
 }
 
-// ==================== RIPPERDOC MODAL ====================
+@Composable
+private fun GarageModal(
+    engine: GameEngine,
+    hud: HudSnapshot,
+    onSyncHud: () -> Unit,
+    onClose: () -> Unit
+) {
+    val disc = engine.vendorDiscount()
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("מוסך רכבי סייבר — טקסטורות HD רב-זוויתיות", color = NeonGreen, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                Text(
+                    "יתרה: ${hud.credits} €$  •  רכב פעיל בחדר: ${hud.activeVehicle.titleHe}",
+                    color = NeonYellow,
+                    fontSize = 12.sp
+                )
+            }
+            TopChip("סגור ✕", NeonRed, onClose)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(VehicleModel.values().toList()) { model ->
+                val owned = engine.ownedVehicles.contains(model)
+                val active = hud.activeVehicle == model
+                val price = (model.price * disc).roundToInt()
+                val swatch = Color(model.bodyR, model.bodyG, model.bodyB)
+                val accent = Color(model.accentR, model.accentG, model.accentB)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF141D33), RoundedCornerShape(10.dp))
+                        .border(2.dp, if (active) NeonGreen else accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(swatch)
+                                .border(2.dp, accent, RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                model.titleHe,
+                                color = if (active) NeonGreen else Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                "${model.descHe} • מהירות שיא: ${(model.maxSpeed * 20).roundToInt()} קמ\"ש",
+                                color = Color(0xFFB0BEC5),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            engine.buyOrSelectVehicle(model)
+                            onSyncHud()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = when {
+                                active -> Color(0xFF37474F)
+                                owned -> NeonCyan
+                                else -> NeonYellow
+                            }
+                        )
+                    ) {
+                        Text(
+                            text = when {
+                                active -> "בחנייה ✓"
+                                owned -> "בחר רכב"
+                                else -> "קנה $price €$"
+                            },
+                            color = if (active) Color.White else Color.Black,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun RipperdocModal(
@@ -1012,8 +1201,6 @@ private fun UpgradeCard(
     }
 }
 
-// ==================== BLACK MARKET SHOP & ECONOMY MODAL ====================
-
 @Composable
 private fun ShopModal(
     engine: GameEngine,
@@ -1118,8 +1305,6 @@ private fun ShopModal(
     }
 }
 
-// ==================== GANGS & REPUTATION MODAL ====================
-
 @Composable
 private fun GangsModal(
     engine: GameEngine,
@@ -1168,8 +1353,6 @@ private fun GangsModal(
         }
     }
 }
-
-// ==================== NETRUNNER QUICKHACK MODAL ====================
 
 @Composable
 private fun QuickhackModal(
