@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -94,7 +96,7 @@ class MainActivity : ComponentActivity() {
                 if (err != null || eng == null) {
                     CrashFallbackScreen(err ?: "Engine failed to initialize")
                 } else {
-                    CyberDoomRoot(
+                    CyberCityRoot(
                         engine = eng,
                         hud = hudState.value,
                         onSyncHud = {
@@ -179,6 +181,8 @@ private fun CrashFallbackScreen(trace: String) {
     }
 }
 
+// ==================== MULTI-TOUCH OPEN-WORLD RENDER VIEW + SCROLLING CITY RADAR ====================
+
 class GameCanvasView(
     context: Context,
     private val engine: GameEngine,
@@ -261,7 +265,7 @@ class GameCanvasView(
             dstRect.set(0, 0, width, height)
             canvas.drawBitmap(engine.frameBitmap, null, dstRect, nearestPaint)
 
-            drawRadarMinimap(canvas)
+            drawOpenWorldRadar(canvas)
             drawVirtualJoystick(canvas)
         } catch (t: Throwable) {
             failed = true
@@ -269,97 +273,137 @@ class GameCanvasView(
         }
     }
 
-    private fun drawRadarMinimap(canvas: Canvas) {
-        val mapPx = min(width, height) * 0.24f
+    private fun drawOpenWorldRadar(canvas: Canvas) {
+        val mapPx = min(width, height) * 0.25f
         val left = 18f
-        val top = height * 0.19f
-        val cell = mapPx / engine.mapW
+        val top = height * 0.20f
+        val viewSpan = 30f // 30x30 city block window centered on player!
+        val halfSpan = viewSpan * 0.5f
+        val cell = mapPx / viewSpan
 
+        // Radar frame
         uiPaint.style = Paint.Style.FILL
-        uiPaint.color = 0xB8080D18.toInt()
-        canvas.drawRoundRect(left - 5f, top - 5f, left + mapPx + 5f, top + mapPx + 5f, 10f, 10f, uiPaint)
-        uiPaint.style = Paint.Style.STROKE
-        uiPaint.strokeWidth = 2.5f
-        uiPaint.color = 0xFF00E5FF.toInt()
+        uiPaint.color = 0xC8060B16.toInt()
         canvas.drawRoundRect(left - 5f, top - 5f, left + mapPx + 5f, top + mapPx + 5f, 10f, 10f, uiPaint)
 
-        uiPaint.style = Paint.Style.FILL
-        for (y in 0 until engine.mapH) {
-            for (x in 0 until engine.mapW) {
-                val tile = engine.worldMap[y * engine.mapW + x]
-                if (tile > 0) {
-                    uiPaint.color = when (tile) {
+        val minX = max(0, floor(engine.playerX - halfSpan).toInt())
+        val maxX = min(engine.mapW - 1, floor(engine.playerX + halfSpan).toInt() + 1)
+        val minY = max(0, floor(engine.playerY - halfSpan).toInt())
+        val maxY = min(engine.mapH - 1, floor(engine.playerY + halfSpan).toInt() + 1)
+
+        // Clip drawing to radar box
+        canvas.save()
+        canvas.clipRect(left, top, left + mapPx, top + mapPx)
+
+        // Draw roads & skyscrapers inside radar viewport
+        for (my in minY..maxY) {
+            val sy = top + (my - (engine.playerY - halfSpan)) * cell
+            for (mx in minX..maxX) {
+                val sx = left + (mx - (engine.playerX - halfSpan)) * cell
+                val wall = engine.worldMap[my * engine.mapW + mx]
+                if (wall > 0) {
+                    uiPaint.color = when (wall) {
                         5 -> 0xFF00B8D4.toInt()
+                        6 -> 0xFFFFB300.toInt()
                         4 -> 0xFF00C853.toInt()
-                        3 -> 0xFFAA00FF.toInt()
-                        else -> 0xFF33415C.toInt()
+                        3 -> 0xFF9C27B0.toInt()
+                        8 -> 0xFF2962FF.toInt()
+                        else -> 0xFF2B3852.toInt()
                     }
-                    canvas.drawRect(
-                        left + x * cell,
-                        top + y * cell,
-                        left + (x + 1) * cell,
-                        top + (y + 1) * cell,
-                        uiPaint
-                    )
+                    canvas.drawRect(sx, sy, sx + cell + 0.5f, sy + cell + 0.5f, uiPaint)
+                } else {
+                    val fl = engine.floorMap[my * engine.mapW + mx]
+                    if (fl == 0 || fl == 1) {
+                        uiPaint.color = 0xFF141B2B.toInt()
+                        canvas.drawRect(sx, sy, sx + cell + 0.5f, sy + cell + 0.5f, uiPaint)
+                    } else if (fl == 3) {
+                        uiPaint.color = 0xFF16283B.toInt()
+                        canvas.drawRect(sx, sy, sx + cell + 0.5f, sy + cell + 0.5f, uiPaint)
+                    }
                 }
             }
         }
 
+        fun worldToRadarX(wx: Float): Float = left + (wx - (engine.playerX - halfSpan)) * cell
+        fun worldToRadarY(wy: Float): Float = top + (wy - (engine.playerY - halfSpan)) * cell
+
+        // Stations
         for (st in engine.stations) {
+            val sx = worldToRadarX(st.x)
+            val sy = worldToRadarY(st.y)
+            if (sx < left - 6f || sx > left + mapPx + 6f || sy < top - 6f || sy > top + mapPx + 6f) continue
             uiPaint.color = when (st.type) {
                 StationType.RIPPERDOC -> 0xFF00E5FF.toInt()
                 StationType.SHOP -> 0xFFFFB300.toInt()
-                StationType.TERMINAL -> 0xFF00FF9C.toInt()
+                StationType.GARAGE -> 0xFF00FF9C.toInt()
+                StationType.TERMINAL -> 0xFF69F0AE.toInt()
                 StationType.VEHICLE -> 0xFFFFEA00.toInt()
             }
-            val sx = left + st.x * cell
-            val sy = top + st.y * cell
-            val half = if (st.type == StationType.VEHICLE) 5.5f else 4f
+            val half = if (st.type == StationType.VEHICLE) 4.8f else 3.6f
             canvas.drawRect(sx - half, sy - half, sx + half, sy + half, uiPaint)
         }
 
+        // Live AI Vehicles (Traffic = Light Gray, Police Chase = Flashing Red/Blue!, Convoy = Gold!)
+        val flash = ((System.currentTimeMillis() / 180L) and 1L) == 0L
+        for (c in engine.aiVehicles) {
+            if (!c.alive) continue
+            val sx = worldToRadarX(c.x)
+            val sy = worldToRadarY(c.y)
+            if (sx < left - 6f || sx > left + mapPx + 6f || sy < top - 6f || sy > top + mapPx + 6f) continue
+            uiPaint.color = when (c.role) {
+                AiCarRole.NCPD_CHASE, AiCarRole.MAXTAC_CHASE -> if (flash) 0xFFFF1744.toInt() else 0xFF2979FF.toInt()
+                AiCarRole.GANG_CONVOY -> 0xFFFFD600.toInt()
+                AiCarRole.TRAFFIC -> 0xFF90A4AE.toInt()
+            }
+            val sz = if (c.role == AiCarRole.TRAFFIC) 3.0f else 4.8f
+            canvas.drawRect(sx - sz, sy - sz, sx + sz, sy + sz, uiPaint)
+        }
+
+        // Enemies & Civilians
+        for (e in engine.entities) {
+            if (!e.alive) continue
+            val sx = worldToRadarX(e.x)
+            val sy = worldToRadarY(e.y)
+            if (sx < left - 5f || sx > left + mapPx + 5f || sy < top - 5f || sy > top + mapPx + 5f) continue
+            uiPaint.color = when (e.role) {
+                EnemyRole.CIVILIAN -> 0xFF64FFDA.toInt()
+                EnemyRole.GANG_BOSS, EnemyRole.CYBERPSYCHO -> 0xFFFFD600.toInt()
+                EnemyRole.NCPD_OFFICER, EnemyRole.MAXTAC_ELITE -> 0xFF2979FF.toInt()
+                else -> 0xFFFF1744.toInt()
+            }
+            val rad = if (e.role == EnemyRole.GANG_BOSS || e.role == EnemyRole.CYBERPSYCHO) 4.6f else 3.2f
+            canvas.drawCircle(sx, sy, rad, uiPaint)
+        }
+
+        // Active Gig Waypoint (clamped to radar edge if far away in another district!)
         if (!engine.activeGig.completed) {
-            val gx = left + engine.activeGig.targetX * cell
-            val gy = top + engine.activeGig.targetY * cell
+            val gx = worldToRadarX(engine.activeGig.targetX).coerceIn(left + 7f, left + mapPx - 7f)
+            val gy = worldToRadarY(engine.activeGig.targetY).coerceIn(top + 7f, top + mapPx - 7f)
             uiPaint.style = Paint.Style.STROKE
             uiPaint.strokeWidth = 3f
             uiPaint.color = 0xFF00FF9C.toInt()
-            canvas.drawCircle(gx, gy, 7.5f, uiPaint)
+            canvas.drawCircle(gx, gy, 7.0f, uiPaint)
             uiPaint.style = Paint.Style.FILL
             canvas.drawCircle(gx, gy, 3.2f, uiPaint)
         }
 
+        // Player arrow centered in radar
+        val cx = left + mapPx * 0.5f
+        val cy = top + mapPx * 0.5f
         uiPaint.style = Paint.Style.FILL
-        uiPaint.color = 0xFFFFD600.toInt()
-        for (pk in engine.pickups) {
-            canvas.drawCircle(left + pk.x * cell, top + pk.y * cell, 2.5f, uiPaint)
-        }
-
-        for (e in engine.entities) {
-            if (!e.alive) continue
-            uiPaint.color = when (e.role) {
-                EnemyRole.CIVILIAN -> 0xFF64FFDA.toInt()
-                EnemyRole.GANG_BOSS -> 0xFFFFD600.toInt()
-                EnemyRole.NCPD_OFFICER, EnemyRole.MAXTAC_ELITE -> 0xFF2979FF.toInt()
-                else -> 0xFFFF1744.toInt()
-            }
-            val rad = if (e.role == EnemyRole.GANG_BOSS || e.role == EnemyRole.MAXTAC_ELITE) 5f else 3.8f
-            canvas.drawCircle(left + e.x * cell, top + e.y * cell, rad, uiPaint)
-        }
-
-        val px = left + engine.playerX * cell
-        val py = top + engine.playerY * cell
         uiPaint.color = 0xFFFFFFFF.toInt()
-        canvas.drawCircle(px, py, 4.5f, uiPaint)
-        uiPaint.strokeWidth = 2.8f
+        canvas.drawCircle(cx, cy, 4.5f, uiPaint)
+        uiPaint.strokeWidth = 3f
         uiPaint.color = 0xFF00E5FF.toInt()
-        canvas.drawLine(
-            px,
-            py,
-            px + cos(engine.playerAngle) * cell * 1.8f,
-            py + sin(engine.playerAngle) * cell * 1.8f,
-            uiPaint
-        )
+        canvas.drawLine(cx, cy, cx + cos(engine.playerAngle) * 14f, cy + sin(engine.playerAngle) * 14f, uiPaint)
+
+        canvas.restore()
+
+        // Outer neon border
+        uiPaint.style = Paint.Style.STROKE
+        uiPaint.strokeWidth = 2.5f
+        uiPaint.color = if (engine.wantedStars > 0) (if (flash) 0xFFFF1744.toInt() else 0xFF2979FF.toInt()) else 0xFF00E5FF.toInt()
+        canvas.drawRoundRect(left - 5f, top - 5f, left + mapPx + 5f, top + mapPx + 5f, 10f, 10f, uiPaint)
     }
 
     private fun drawVirtualJoystick(canvas: Canvas) {
@@ -465,6 +509,8 @@ class GameCanvasView(
     }
 }
 
+// ==================== JETPACK COMPOSE OPEN-WORLD CYBERPUNK HUD ====================
+
 private val CyberBg = Color(0xCC0B101D)
 private val CyberPanel = Color(0xEE0D1324)
 private val NeonCyan = Color(0xFF00E5FF)
@@ -474,7 +520,7 @@ private val NeonGreen = Color(0xFF00FF9C)
 private val NeonRed = Color(0xFFFF1744)
 
 @Composable
-private fun CyberDoomRoot(
+private fun CyberCityRoot(
     engine: GameEngine,
     hud: HudSnapshot,
     onSyncHud: () -> Unit,
@@ -494,6 +540,7 @@ private fun CyberDoomRoot(
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier = Modifier.fillMaxSize()) {
+            // 1. Live 60FPS Open-World City Raycaster + Scrolling Radar + Movable Joystick
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -506,6 +553,7 @@ private fun CyberDoomRoot(
                 }
             )
 
+            // 2. Top 2-Row Cyberpunk Status & City Bar
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Column(
                     modifier = Modifier
@@ -517,6 +565,7 @@ private fun CyberDoomRoot(
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    // Row 1: Vitals, Vehicle HP (when driving), Credits, SC, District, Controls
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -524,7 +573,7 @@ private fun CyberDoomRoot(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             VitalBar("HP ${hud.hp}/${hud.maxHp}", hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1), NeonRed)
                             VitalBar("RAM ${hud.ram.toInt()}/${hud.maxRam.toInt()}", hud.ram / hud.maxRam.coerceAtLeast(1f), NeonCyan)
@@ -533,6 +582,13 @@ private fun CyberDoomRoot(
                                 hud.sandyCharge,
                                 if (hud.sandyActive) NeonGreen else NeonYellow
                             )
+                            if (hud.inVehicle) {
+                                VitalBar(
+                                    "רכב ${hud.vehicleHp}/${hud.vehicleMaxHp}",
+                                    hud.vehicleHp.toFloat() / hud.vehicleMaxHp.coerceAtLeast(1),
+                                    NeonGreen
+                                )
+                            }
                             Text("${hud.credits} €$", color = NeonYellow, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                             Text("SC ${hud.streetCred}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
@@ -541,7 +597,13 @@ private fun CyberDoomRoot(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            TopChip(if (joystickOnRight) "⇄ מתג: ימין" else "⇄ מתג: שמאל", NeonCyan) {
+                            Text(
+                                text = hud.districtName.substringBefore(" ("),
+                                color = Color(hud.districtColor),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            TopChip(if (joystickOnRight) "⇄ ימין" else "⇄ שמאל", NeonCyan) {
                                 joystickOnRight = !joystickOnRight
                             }
                             TopChip(if (hud.rainEnabled) "${hud.timeOfDayStr} 🌧" else "${hud.timeOfDayStr} ☀", Color(0xFFB0BEC5)) {
@@ -555,6 +617,7 @@ private fun CyberDoomRoot(
                         }
                     }
 
+                    // Row 2: City Systems + Instant Car Summon + Police Chase Trigger
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -563,20 +626,24 @@ private fun CyberDoomRoot(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         TopChip("Ripperdoc", NeonCyan) { modal = ActiveModal.RIPPERDOC }
-                        TopChip("חנות", NeonYellow) { modal = ActiveModal.SHOP }
-                        TopChip("רכבים (${hud.activeVehicle.titleHe.substringBefore(" ")})", NeonGreen) { modal = ActiveModal.GARAGE }
+                        TopChip("חנות ונשקים", NeonYellow) { modal = ActiveModal.SHOP }
+                        TopChip("מוסך רכבים", NeonGreen) { modal = ActiveModal.GARAGE }
                         TopChip("כנופיות", NeonPink) { modal = ActiveModal.GANGS }
                         TopChip("משימה+", NeonGreen) {
                             engine.startNextGig()
                             onSyncHud()
                         }
-                        TopChip("+אויב", NeonRed) {
-                            engine.spawnTestEnemyWave()
+                        TopChip("🚗 זמן רכב", NeonCyan) {
+                            engine.summonPersonalVehicleNearPlayer()
+                            onSyncHud()
+                        }
+                        TopChip("🚨 מרדף!", NeonRed) {
+                            engine.triggerInstantCarChase()
                             onSyncHud()
                         }
                         if (hud.inVehicle) {
                             Text(
-                                text = "מהירות: ${hud.vehicleSpeedKmh} קמ\"ש${if (hud.nitroActive) " 🔥NITRO" else ""}",
+                                text = "${hud.vehicleSpeedKmh} קמ\"ש${if (hud.nitroActive) " 🔥NITRO" else ""}",
                                 color = NeonYellow,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -586,6 +653,7 @@ private fun CyberDoomRoot(
                 }
             }
 
+            // 3. Active Gig + Distance + Wanted Stars + Police Chase Counter + Target Scanner
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Column(
                     modifier = Modifier
@@ -602,7 +670,7 @@ private fun CyberDoomRoot(
                                 .padding(horizontal = 9.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "${hud.activeGigTitle}  [${hud.activeGigProgress}]",
+                                text = "${hud.activeGigTitle}  [${hud.activeGigProgress}] • ${hud.gigDistanceMeters}מ'",
                                 color = NeonGreen,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -615,8 +683,9 @@ private fun CyberDoomRoot(
                                     .border(1.dp, NeonRed, RoundedCornerShape(6.dp))
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
+                                val carTxt = if (hud.chasingPoliceCars > 0) " • 🚔${hud.chasingPoliceCars}" else ""
                                 Text(
-                                    text = "${"★".repeat(hud.wantedStars)} ${hud.wantedPhase.labelHe}",
+                                    text = "${"★".repeat(hud.wantedStars)} ${hud.wantedPhase.labelHe}$carTxt",
                                     color = NeonRed,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold
@@ -661,13 +730,16 @@ private fun CyberDoomRoot(
                 }
             }
 
-            if (hud.inVehicle || hud.nearStation != null) {
+            // 4. Contextual Station / Vehicle / Car Hijack Prompt (Bottom-Center)
+            if (hud.inVehicle || hud.nearStation != null || hud.nearAiCarLabel != null) {
                 val label = when {
                     hud.inVehicle -> "צא מ-${hud.activeVehicle.titleHe}"
                     hud.nearStation == StationType.RIPPERDOC -> "פתח מרפאת Ripperdoc"
-                    hud.nearStation == StationType.SHOP -> "פתח שוק שחור / חנות"
+                    hud.nearStation == StationType.SHOP -> "פתח שוק שחור / נשקים"
+                    hud.nearStation == StationType.GARAGE -> "פתח מוסך ורכבים"
                     hud.nearStation == StationType.TERMINAL -> "פרוץ לטרמינל (3 RAM)"
                     hud.nearStation == StationType.VEHICLE -> "היכנס ל-${hud.activeVehicle.titleHe}"
+                    hud.nearAiCarLabel != null -> "חטוף רכב: ${hud.nearAiCarLabel}"
                     else -> ""
                 }
                 Box(
@@ -682,8 +754,10 @@ private fun CyberDoomRoot(
                                 hud.inVehicle -> engine.toggleVehicle()
                                 hud.nearStation == StationType.RIPPERDOC -> modal = ActiveModal.RIPPERDOC
                                 hud.nearStation == StationType.SHOP -> modal = ActiveModal.SHOP
+                                hud.nearStation == StationType.GARAGE -> modal = ActiveModal.GARAGE
                                 hud.nearStation == StationType.TERMINAL -> engine.castQuickhack(QuickhackType.TERMINAL_BREACH)
                                 hud.nearStation == StationType.VEHICLE -> engine.toggleVehicle()
+                                hud.nearAiCarLabel != null -> engine.hijackNearestAiCar()
                             }
                             onSyncHud()
                         }
@@ -693,6 +767,7 @@ private fun CyberDoomRoot(
                 }
             }
 
+            // 5. FPS Action Cluster — Opposite Side from Joystick
             val buttonsAlignment = if (joystickOnRight) Alignment.BottomStart else Alignment.BottomEnd
             val buttonsHorizAlign = if (joystickOnRight) Alignment.Start else Alignment.End
 
@@ -709,11 +784,12 @@ private fun CyberDoomRoot(
                         .border(1.dp, NeonCyan.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 9.dp, vertical = 2.dp)
                 ) {
+                    val tierTag = if (hud.weaponTier > 0) " +${hud.weaponTier}" else ""
                     val ammoStr = if (hud.weaponType == WeaponType.MANTIS_BLADES) "קפא\"פ"
                     else if (hud.reloading) "טוען..."
                     else "${hud.ammoInMag} / ${hud.reserveAmmo}"
                     Text(
-                        text = "${hud.weaponName}  •  $ammoStr",
+                        text = "${hud.weaponName}$tierTag  •  $ammoStr",
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -819,6 +895,7 @@ private fun CyberDoomRoot(
                 }
             }
 
+            // 6. Modals
             if (modal != ActiveModal.NONE) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(
@@ -830,7 +907,7 @@ private fun CyberDoomRoot(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                .fillMaxWidth(0.88f)
                                 .fillMaxHeight(0.88f)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(CyberPanel)
@@ -851,6 +928,7 @@ private fun CyberDoomRoot(
                 }
             }
 
+            // 7. Flatline / Respawn Overlay
             if (hud.playerDead) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(
@@ -862,16 +940,20 @@ private fun CyberDoomRoot(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("FLATLINED — חוסלת", color = NeonRed, fontSize = 30.sp, fontWeight = FontWeight.Black)
                             Spacer(Modifier.height(10.dp))
-                            Text("חיסולים: ${hud.kills}  •  יתרה שמורה: ${hud.credits} €$", color = Color.White, fontSize = 15.sp)
+                            Text(
+                                "חיסולים: ${hud.kills}  •  רכבים שהושמדו: ${hud.carsDestroyed}  •  יתרה: ${hud.credits} €$",
+                                color = Color.White,
+                                fontSize = 15.sp
+                            )
                             Spacer(Modifier.height(16.dp))
                             Button(
                                 onClick = {
-                                    engine.resetTestRoom()
+                                    engine.resetCitySession()
                                     onSyncHud()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
                             ) {
-                                Text("התחדש בחדר הניסיון (עם תחמושת מלאה)", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                                Text("התחדש בכיכר הניאון (עם תחמושת מלאה)", color = Color.Black, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -902,8 +984,8 @@ private fun NeonProgressBar(progress: Float, color: Color, modifier: Modifier = 
 
 @Composable
 private fun VitalBar(label: String, progress: Float, color: Color) {
-    Column(modifier = Modifier.width(78.dp)) {
-        Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    Column(modifier = Modifier.width(74.dp)) {
+        Text(label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         NeonProgressBar(
             progress = progress,
             color = color,
@@ -950,6 +1032,8 @@ private fun ActionCircle(label: String, borderCol: Color, sizeDp: Int, onClick: 
     }
 }
 
+// ==================== GARAGE, TUNING & VEHICLES MODAL (5 MODELS) ====================
+
 @Composable
 private fun GarageModal(
     engine: GameEngine,
@@ -958,6 +1042,9 @@ private fun GarageModal(
     onClose: () -> Unit
 ) {
     val disc = engine.vendorDiscount()
+    val repairCost = (80 * disc).roundToInt()
+    val armorCost = ((180 + hud.vehicleArmorLevel * 120) * disc).roundToInt()
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -965,9 +1052,9 @@ private fun GarageModal(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("מוסך רכבי סייבר — טקסטורות HD רב-זוויתיות", color = NeonGreen, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                Text("מוסך רכבי סייבר — 5 דגמים, תיקון ושריון", color = NeonGreen, fontSize = 17.sp, fontWeight = FontWeight.Black)
                 Text(
-                    "יתרה: ${hud.credits} €$  •  רכב פעיל בחדר: ${hud.activeVehicle.titleHe}",
+                    "יתרה: ${hud.credits} €$  •  רכב פעיל: ${hud.activeVehicle.titleHe} (HP ${hud.vehicleHp}/${hud.vehicleMaxHp})",
                     color = NeonYellow,
                     fontSize = 12.sp
                 )
@@ -975,9 +1062,27 @@ private fun GarageModal(
             TopChip("סגור ✕", NeonRed, onClose)
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UpgradeCard(Modifier.weight(1f), "תיקון מלא לרכב", "מחזיר HP רכב ל-100%", "$repairCost €$", NeonGreen) {
+                engine.repairAndUpgradeVehicleArmor(false)
+                onSyncHud()
+            }
+            UpgradeCard(Modifier.weight(1f), "שדרוג שריון רכב (+75 HP)", "רמה ${hud.vehicleArmorLevel}", "$armorCost €$", NeonCyan) {
+                engine.repairAndUpgradeVehicleArmor(true)
+                onSyncHud()
+            }
+            UpgradeCard(Modifier.weight(1f), "זמן רכב אליך עכשיו", "מציב את הרכב הפעיל מולך", "חינם", NeonYellow) {
+                engine.summonPersonalVehicleNearPlayer()
+                onSyncHud()
+                onClose()
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             items(VehicleModel.values().toList()) { model ->
                 val owned = engine.ownedVehicles.contains(model)
                 val active = hud.activeVehicle == model
@@ -1011,7 +1116,7 @@ private fun GarageModal(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                "${model.descHe} • מהירות שיא: ${(model.maxSpeed * 20).roundToInt()} קמ\"ש",
+                                "${model.descHe} • ${(model.maxSpeed * 19).roundToInt()} קמ\"ש • שריון ${model.maxHp}",
                                 color = Color(0xFFB0BEC5),
                                 fontSize = 11.sp
                             )
@@ -1033,8 +1138,8 @@ private fun GarageModal(
                     ) {
                         Text(
                             text = when {
-                                active -> "בחנייה ✓"
-                                owned -> "בחר רכב"
+                                active -> "פעיל ✓"
+                                owned -> "בחר"
                                 else -> "קנה $price €$"
                             },
                             color = if (active) Color.White else Color.Black,
@@ -1047,6 +1152,8 @@ private fun GarageModal(
         }
     }
 }
+
+// ==================== RIPPERDOC MODAL ====================
 
 @Composable
 private fun RipperdocModal(
@@ -1069,7 +1176,7 @@ private fun RipperdocModal(
             Column {
                 Text("מרפאת RIPPERDOC — שתלי סייבר ושדרוגים", color = NeonCyan, fontSize = 17.sp, fontWeight = FontWeight.Black)
                 Text(
-                    "יתרה: ${hud.credits} €$  •  SC: ${hud.streetCred}  •  עומס שתלים (Capacity): ${hud.cyberCapacityUsed}/${hud.cyberCapacityMax}",
+                    "יתרה: ${hud.credits} €$  •  SC: ${hud.streetCred}  •  עומס שתלים: ${hud.cyberCapacityUsed}/${hud.cyberCapacityMax}",
                     color = NeonYellow,
                     fontSize = 12.sp
                 )
@@ -1079,37 +1186,16 @@ private fun RipperdocModal(
 
         Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            UpgradeCard(
-                modifier = Modifier.weight(1f),
-                title = "הגדלת HP מקסימלי (+25)",
-                sub = "רמה ${hud.hpUpgradeLevel} • נוכחי: ${hud.maxHp}",
-                cost = "$hpCost €$",
-                accent = NeonRed
-            ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UpgradeCard(Modifier.weight(1f), "הגדלת HP מקסימלי (+25)", "רמה ${hud.hpUpgradeLevel} • נוכחי: ${hud.maxHp}", "$hpCost €$", NeonRed) {
                 engine.upgradeHpAtRipperdoc()
                 onSyncHud()
             }
-            UpgradeCard(
-                modifier = Modifier.weight(1f),
-                title = "הגדלת RAM (+2)",
-                sub = "רמה ${hud.ramUpgradeLevel} • נוכחי: ${hud.maxRam.toInt()}",
-                cost = "$ramCost €$",
-                accent = NeonCyan
-            ) {
+            UpgradeCard(Modifier.weight(1f), "הגדלת RAM (+2)", "רמה ${hud.ramUpgradeLevel} • נוכחי: ${hud.maxRam.toInt()}", "$ramCost €$", NeonCyan) {
                 engine.upgradeRamAtRipperdoc()
                 onSyncHud()
             }
-            UpgradeCard(
-                modifier = Modifier.weight(1f),
-                title = "טעינת Sandevistan (+35%)",
-                sub = "רמה ${hud.sandyUpgradeLevel}",
-                cost = "$sandyCost €$",
-                accent = NeonGreen
-            ) {
+            UpgradeCard(Modifier.weight(1f), "טעינת Sandevistan (+35%)", "רמה ${hud.sandyUpgradeLevel}", "$sandyCost €$", NeonGreen) {
                 engine.upgradeSandyAtRipperdoc()
                 onSyncHud()
             }
@@ -1119,10 +1205,7 @@ private fun RipperdocModal(
         Text("11 חריצי Cyberware (שתלים מלאים):", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(engine.cyberware) { cw ->
                 val price = (cw.price * disc).roundToInt()
                 Row(
@@ -1197,9 +1280,11 @@ private fun UpgradeCard(
         Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text(sub, color = Color(0xFFB0BEC5), fontSize = 10.sp)
         Spacer(Modifier.height(4.dp))
-        Text("שדרג • $cost", color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+        Text("בצע • $cost", color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
+
+// ==================== BLACK MARKET SHOP (8 WEAPONS + UPGRADES + ECONOMY) ====================
 
 @Composable
 private fun ShopModal(
@@ -1216,9 +1301,9 @@ private fun ShopModal(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("שוק שחור — נשקים, אספקה ומסחר", color = NeonYellow, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                Text("שוק שחור — 8 נשקים, שדרוגים ומסחר", color = NeonYellow, fontSize = 17.sp, fontWeight = FontWeight.Black)
                 Text(
-                    "יתרה: ${hud.credits} €$  •  שלל למכירה: ${hud.scrapCount}  •  הנחת כנופיות: ${((1f - disc) * 100).roundToInt()}%",
+                    "יתרה: ${hud.credits} €$  •  שלל: ${hud.scrapCount}  •  הנחת כנופיות: ${((1f - disc) * 100).roundToInt()}%",
                     color = NeonCyan,
                     fontSize = 12.sp
                 )
@@ -1228,35 +1313,33 @@ private fun ShopModal(
 
         Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UpgradeCard(Modifier.weight(1f), "חבילת תחמושת", "מוסיף תחמושת לכל הנשקים", "${(60 * disc).roundToInt()} €$", NeonGreen) {
                 engine.buyAmmoPack()
                 onSyncHud()
             }
-            UpgradeCard(Modifier.weight(1f), "ערכת ריפוי (Medkit)", "ברשותך: ${hud.medkits}", "${(75 * disc).roundToInt()} €$", NeonRed) {
+            UpgradeCard(Modifier.weight(1f), "ערכת ריפוי", "ברשותך: ${hud.medkits}", "${(75 * disc).roundToInt()} €$", NeonRed) {
                 engine.buyMedkit()
                 onSyncHud()
             }
-            UpgradeCard(Modifier.weight(1f), "מכור שלל (${hud.scrapCount})", "+65 €$ לכל רכיב שלל", "מכירה מהירה", NeonPink) {
+            UpgradeCard(Modifier.weight(1f), "מכור שלל (${hud.scrapCount})", "+75 €$ לכל רכיב שלל", "מכירה מהירה", NeonPink) {
                 engine.sellAllScrap()
                 onSyncHud()
             }
-            UpgradeCard(Modifier.weight(1f), "שוחד ניקוי מבוקשות", "כוכבים: ${hud.wantedStars}", "${hud.wantedStars * 110} €$", NeonCyan) {
+            UpgradeCard(Modifier.weight(1f), "ניקוי מבוקשות", "כוכבים: ${hud.wantedStars}", "${hud.wantedStars * 110} €$", NeonCyan) {
                 engine.bribeWantedClear()
                 onSyncHud()
             }
         }
 
         Spacer(Modifier.height(8.dp))
-        Text("קטלוג נשקים:", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("ארסנל 8 נשקים (קנה ושדרג עד +5):", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
 
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(engine.weapons) { w ->
                 val price = (w.price * disc).roundToInt()
+                val upgCost = (w.upgradeCost * disc).roundToInt()
                 val equipped = engine.currentWeapon().type == w.type
                 Row(
                     modifier = Modifier
@@ -1268,42 +1351,64 @@ private fun ShopModal(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(w.name, color = if (equipped) NeonCyan else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        val lvlStr = if (w.upgradeLevel > 0) " +${w.upgradeLevel}" else ""
+                        Text(
+                            "${w.name}$lvlStr  [${w.rarityHe}]",
+                            color = if (equipped) NeonCyan else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             "נזק: ${w.damage}x${w.pellets} • מחסנית: ${if (w.isMelee) "אינסוף" else w.magSize} • טווח: ${w.range.toInt()}מ'",
                             color = Color(0xFFB0BEC5),
                             fontSize = 11.sp
                         )
                     }
-                    Button(
-                        onClick = {
-                            engine.buyWeaponOrEquip(w.type)
-                            onSyncHud()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = when {
-                                equipped -> Color(0xFF37474F)
-                                w.owned -> NeonCyan
-                                else -> NeonYellow
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (w.owned && w.upgradeLevel < 5) {
+                            Button(
+                                onClick = {
+                                    engine.upgradeWeapon(w.type)
+                                    onSyncHud()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+                            ) {
+                                Text("שדרג $upgCost €$", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                             }
-                        )
-                    ) {
-                        Text(
-                            text = when {
-                                equipped -> "מצויד"
-                                w.owned -> "צייד"
-                                else -> "קנה $price €$"
+                        }
+                        Button(
+                            onClick = {
+                                engine.buyWeaponOrEquip(w.type)
+                                onSyncHud()
                             },
-                            color = if (equipped) Color.White else Color.Black,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp
-                        )
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = when {
+                                    equipped -> Color(0xFF37474F)
+                                    w.owned -> NeonCyan
+                                    else -> NeonYellow
+                                }
+                            )
+                        ) {
+                            Text(
+                                text = when {
+                                    equipped -> "מצויד"
+                                    w.owned -> "צייד"
+                                    else -> "קנה $price €$"
+                                },
+                                color = if (equipped) Color.White else Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+// ==================== GANGS & REPUTATION MODAL ====================
 
 @Composable
 private fun GangsModal(
@@ -1319,7 +1424,11 @@ private fun GangsModal(
         ) {
             Column {
                 Text("כנופיות, מוניטין ו-Street Cred", color = NeonPink, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                Text("Street Cred: רמה ${hud.streetCred} (XP ${hud.scXp}/${hud.streetCred * 100}) • חיסולים: ${hud.kills}", color = NeonGreen, fontSize = 12.sp)
+                Text(
+                    "SC ${hud.streetCred} (XP ${hud.scXp}/${hud.streetCred * 100}) • חיסולים: ${hud.kills} • רכבים שהושמדו: ${hud.carsDestroyed}",
+                    color = NeonGreen,
+                    fontSize = 12.sp
+                )
             }
             TopChip("סגור ✕", NeonRed, onClose)
         }
@@ -1354,6 +1463,8 @@ private fun GangsModal(
     }
 }
 
+// ==================== NETRUNNER QUICKHACK MODAL (INCLUDING VEHICLE BRAKE HACK!) ====================
+
 @Composable
 private fun QuickhackModal(
     engine: GameEngine,
@@ -1370,7 +1481,7 @@ private fun QuickhackModal(
             Column {
                 Text("ממשק פריצה — NETRUNNING QUICKHACKS", color = NeonCyan, fontSize = 16.sp, fontWeight = FontWeight.Black)
                 Text(
-                    "RAM פנוי: ${hud.ram.toInt()}/${hud.maxRam.toInt()} • יעד מכוון: ${hud.targetedEnemyName ?: "אין אויב בכוונת"}",
+                    "RAM פנוי: ${hud.ram.toInt()}/${hud.maxRam.toInt()} • יעד מכוון: ${hud.targetedEnemyName ?: "רכבים/טרמינל בסביבה"}",
                     color = NeonGreen,
                     fontSize = 12.sp
                 )
