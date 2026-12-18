@@ -2,11 +2,7 @@ package com.cybercity.app
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import java.util.Locale
-import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -19,1245 +15,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
-// ==================== DATA MODELS ====================
-
-enum class WeaponType { UNITY_M10, SHOTGUN, TECH_RIFLE, MANTIS_BLADES }
-
-data class WeaponDef(
-    val type: WeaponType,
-    val name: String,
-    val damage: Int,
-    val fireCooldown: Float,
-    val magSize: Int,
-    val reloadSec: Float,
-    val range: Float,
-    val pellets: Int,
-    val spread: Float,
-    val price: Int,
-    val isMelee: Boolean = false,
-    var owned: Boolean = false,
-    var ammoInMag: Int = magSize,
-    var reserveAmmo: Int = magSize * 4
-)
-
-enum class VehicleModel(
-    val titleHe: String,
-    val descHe: String,
-    val price: Int,
-    val maxSpeed: Float,
-    val accel: Float,
-    val bodyR: Int,
-    val bodyG: Int,
-    val bodyB: Int,
-    val accentR: Int,
-    val accentG: Int,
-    val accentB: Int,
-    val isBike: Boolean = false
-) {
-    QUADRA_VTECH(
-        "Quadra Turbo-R V-Tech",
-        "מכונית שרירים סייבר • מאוזנת ומהירה",
-        0, 9.2f, 13.0f,
-        36, 38, 52, 0, 235, 255
-    ),
-    RAYFIELD_CALIBURN(
-        "Rayfield Caliburn",
-        "הייפר-קאר לבן-זהב • מהירות שיא",
-        420, 11.4f, 16.5f,
-        228, 232, 240, 255, 200, 40
-    ),
-    NCPD_INTERCEPTOR(
-        "ניידת NCPD Interceptor",
-        "משוריינת עם צ'קלקה • נזק ניגוח כפול",
-        360, 10.0f, 14.0f,
-        26, 34, 54, 40, 145, 255
-    ),
-    YAIBA_KUSANAGI(
-        "אופנוע Yaiba Kusanagi",
-        "אופנוע ניאון אדום • תמרון חד וניטרו",
-        300, 11.8f, 18.0f,
-        215, 28, 52, 0, 245, 255,
-        isBike = true
-    )
-}
-
-enum class VehicleView { FRONT, SIDE, REAR }
-
-enum class CyberwareSlot(val labelHe: String) {
-    FRONTAL_CORTEX("קורטקס קדמי"),
-    OPERATING_SYSTEM("מערכת הפעלה"),
-    ARMS("זרועות"),
-    SKELETON("שלד"),
-    NERVOUS_SYSTEM("מערכת עצבים"),
-    INTEGUMENTARY("עור תת-עורי"),
-    CIRCULATORY("מערכת דם"),
-    LEGS("רגליים"),
-    HANDS("ידיים"),
-    EYES("עיניים"),
-    FACEPLATE("לוח פנים")
-}
-
-data class CyberwareDef(
-    val id: String,
-    val name: String,
-    val slot: CyberwareSlot,
-    val tier: Int,
-    val capacityCost: Int,
-    val price: Int,
-    val scRequired: Int,
-    val desc: String,
-    val bonusHp: Int = 0,
-    val bonusRam: Int = 0,
-    val bonusArmor: Int = 0,
-    val sandyCdMult: Float = 1f,
-    val speedBonus: Float = 0f,
-    val critBonus: Float = 0f,
-    val unlocksCamo: Boolean = false,
-    val unlocksFaceplate: Boolean = false,
-    val autoHeal: Boolean = false,
-    var owned: Boolean = false,
-    var equipped: Boolean = false
-)
-
-enum class GangId(val labelHe: String, val styleHe: String, val colorInt: Int) {
-    STREET_PUNKS("כנופיית הניאון", "מהירים • אקדחים ורחוב", 0xFFFF2A85.toInt()),
-    CHROME_BRUISERS("מכתשי הכרום", "כוח ושריון • קפא\"פ ושוטגאן", 0xFFFF9800.toInt()),
-    NET_SYNDICATE("סינדיקט הרשת", "האקרים • נשקי טק ופלזמה", 0xFF00E5FF.toInt()),
-    NCPD_CORP("NCPD / MaxTac", "כוחות אכיפה ותאגיד", 0xFF448AFF.toInt())
-}
-
-data class GangState(
-    val id: GangId,
-    var rep: Int
-) {
-    val relationHe: String
-        get() = when {
-            rep <= -40 -> "עוין (HOSTILE)"
-            rep < -10 -> "מתוח (UNFRIENDLY)"
-            rep < 25 -> "ניטרלי (NEUTRAL)"
-            rep < 60 -> "ידידותי (FRIENDLY)"
-            else -> "בן ברית (ALLIED)"
-        }
-
-    val discountPercent: Int
-        get() = when {
-            rep >= 60 -> 20
-            rep >= 25 -> 10
-            else -> 0
-        }
-}
-
-enum class WantedPhase(val labelHe: String) {
-    CLEAN("נקי"),
-    COMBAT_PURSUIT("מרדף פעיל"),
-    SEARCHING("בחיפוש"),
-    COOLDOWN_CLEAR("נרגע")
-}
-
-enum class GigType { KILL_BOSS, HACK_TERMINAL, CLEAR_SQUAD }
-
-data class GigState(
-    val id: Int,
-    val title: String,
-    val desc: String,
-    val type: GigType,
-    val targetX: Float,
-    val targetY: Float,
-    val rewardCredits: Int,
-    val rewardSc: Int,
-    var progress: Int = 0,
-    val goal: Int = 1,
-    var completed: Boolean = false
-)
-
-enum class EnemyRole(val labelHe: String) {
-    RANGED_PUNK("יורה כנופיה"),
-    MELEE_RUSHER("תוקף קפא\"פ"),
-    GANG_BOSS("מנהיג כנופיה"),
-    NCPD_OFFICER("שוטר NCPD"),
-    MAXTAC_ELITE("יחידת MaxTac"),
-    CIVILIAN("אזרח")
-}
-
-data class Entity(
-    val id: Int,
-    var x: Float,
-    var y: Float,
-    var vx: Float = 0f,
-    var vy: Float = 0f,
-    val role: EnemyRole,
-    val gang: GangId,
-    var hp: Int,
-    val maxHp: Int,
-    val speed: Float,
-    val attackDamage: Int,
-    val attackRange: Float,
-    var fireCooldown: Float = 1.4f,
-    var ramCooldown: Float = 0f,
-    var animTime: Float = 0f,
-    var hitFlash: Float = 0f,
-    var attackFlash: Float = 0f,
-    var strafeDir: Float = 1f,
-    var strafeTimer: Float = 1.5f,
-    var burnTimer: Float = 0f,
-    var stunTimer: Float = 0f,
-    var blindTimer: Float = 0f,
-    var alive: Boolean = true,
-    var deathTimer: Float = 0f
-)
-
-enum class PickupType { CREDITS, AMMO, MEDKIT, SCRAP }
-
-data class Pickup(
-    val id: Int,
-    val x: Float,
-    val y: Float,
-    val type: PickupType,
-    val amount: Int,
-    var phase: Float = 0f
-)
-
-data class Spark3D(
-    var x: Float,
-    var y: Float,
-    var z: Float,
-    var vx: Float,
-    var vy: Float,
-    var vz: Float,
-    val color: Int,
-    var life: Float,
-    val maxLife: Float
-)
-
-enum class StationType(val labelHe: String) {
-    RIPPERDOC("מרפאת Ripperdoc"),
-    SHOP("שוק שחור / מוסך"),
-    TERMINAL("טרמינל אבטחה (RAM)"),
-    VEHICLE("רכב סייבר")
-}
-
-data class Station(
-    val type: StationType,
-    var x: Float,
-    var y: Float,
-    var facingAngle: Float = -PI.toFloat() * 0.75f,
-    var cooldown: Float = 0f
-)
-
-enum class QuickhackType(val labelHe: String, val ramCost: Int, val descHe: String) {
-    SHORT_CIRCUIT("קצר חשמלי", 3, "נזק חשמלי + הלם ל-2.5 שנ'"),
-    OVERHEAT("התחממות יתר", 2, "שריפה מתמשכת לאויב"),
-    REBOOT_OPTICS("אתחול אופטיקה", 2, "מעוור אויב ל-4.5 שנ'"),
-    TERMINAL_BREACH("פריצת טרמינל", 3, "פורץ טרמינל לקבלת €$ ו-SC")
-}
-
-data class HudSnapshot(
-    val hp: Int = 100,
-    val maxHp: Int = 100,
-    val armor: Int = 10,
-    val ram: Float = 8f,
-    val maxRam: Float = 8f,
-    val sandyCharge: Float = 1f,
-    val sandyActive: Boolean = false,
-    val camoActive: Boolean = false,
-    val camoCooldown: Float = 0f,
-    val hasCamo: Boolean = false,
-    val hasFaceplate: Boolean = false,
-    val faceplateReady: Boolean = true,
-    val dashCooldown: Float = 0f,
-    val credits: Int = 500,
-    val streetCred: Int = 1,
-    val scXp: Int = 0,
-    val scrapCount: Int = 0,
-    val medkits: Int = 2,
-    val kills: Int = 0,
-    val weaponName: String = "Unity M-10",
-    val weaponType: WeaponType = WeaponType.UNITY_M10,
-    val ammoInMag: Int = 12,
-    val reserveAmmo: Int = 60,
-    val reloading: Boolean = false,
-    val wantedStars: Int = 0,
-    val wantedHeat: Float = 0f,
-    val wantedPhase: WantedPhase = WantedPhase.CLEAN,
-    val inVehicle: Boolean = false,
-    val activeVehicle: VehicleModel = VehicleModel.QUADRA_VTECH,
-    val vehicleSpeedKmh: Int = 0,
-    val nitroActive: Boolean = false,
-    val muted: Boolean = false,
-    val rainEnabled: Boolean = true,
-    val timeOfDayStr: String = "22:30",
-    val isNight: Boolean = true,
-    val activeGigTitle: String = "",
-    val activeGigDesc: String = "",
-    val activeGigProgress: String = "",
-    val nearStation: StationType? = null,
-    val targetedEnemyName: String? = null,
-    val targetedEnemyHp: Int = 0,
-    val targetedEnemyMaxHp: Int = 1,
-    val toastText: String = "",
-    val toastAccent: Int = 0xFF00E5FF.toInt(),
-    val hpUpgradeLevel: Int = 0,
-    val ramUpgradeLevel: Int = 0,
-    val sandyUpgradeLevel: Int = 0,
-    val cyberCapacityUsed: Int = 0,
-    val cyberCapacityMax: Int = 45,
-    val playerDead: Boolean = false,
-    val revision: Int = 0
-)
-
-// ==================== PROCEDURAL AUDIO SYNTH (NO EXTERNAL FILES) ====================
-
-enum class SfxType {
-    PISTOL, SHOTGUN, TECH_RIFLE, MELEE, RELOAD,
-    SANDEVISTAN_ON, SANDEVISTAN_OFF, DASH, HIT, KILL,
-    PICKUP, HACK, INSTALL, HURT, CAR_REV, NITRO
-}
-
-class CyberAudioEngine {
-    private data class Voice(
-        val type: SfxType,
-        var ageSec: Float = 0f,
-        val durationSec: Float
-    )
-
-    @Volatile var muted: Boolean = false
-    @Volatile var sandevistanActive: Boolean = false
-    @Volatile var timeScale: Float = 1f
-    @Volatile private var running: Boolean = false
-
-    private val queue = ConcurrentLinkedQueue<SfxType>()
-    private var thread: Thread? = null
-
-    fun play(type: SfxType) {
-        if (!muted) queue.offer(type)
-    }
-
-    fun start() {
-        if (running) return
-        running = true
-        thread = Thread({ runLoop() }, "CyberSynthAudio").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    fun stop() {
-        running = false
-        try {
-            thread?.join(250)
-        } catch (_: Throwable) {
-        }
-        thread = null
-    }
-
-    private fun runLoop() {
-        var track: AudioTrack? = null
-        try {
-            val sampleRate = 44100
-            val rawMinBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (rawMinBuf <= 0) return
-            val bufBytes = (rawMinBuf * 2).coerceAtLeast(4096)
-
-            val built = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufBytes)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            if (built.state != AudioTrack.STATE_INITIALIZED) {
-                built.release()
-                return
-            }
-            track = built
-            built.play()
-
-            val chunkSize = 1024
-            val pcm = ShortArray(chunkSize)
-            val voices = ArrayList<Voice>(16)
-            val dt = 1f / sampleRate
-
-            val bassNotes = floatArrayOf(
-                55f, 55f, 55f, 65.4f, 55f, 55f, 49f, 55f,
-                43.65f, 43.65f, 43.65f, 49f, 49f, 49f, 65.4f, 61.7f
-            )
-            val arpNotes = floatArrayOf(
-                220f, 261.6f, 329.6f, 440f, 329.6f, 261.6f, 220f, 196f,
-                174.6f, 220f, 261.6f, 349.2f, 293.7f, 246.9f, 196f, 246.9f
-            )
-
-            var musicBeatPos = 0.0
-            var bassPhase = 0.0
-            var arpPhase = 0.0
-            var lpState = 0f
-            var rng = 0x1337BEEF
-
-            while (running) {
-                while (true) {
-                    val next = queue.poll() ?: break
-                    val dur = when (next) {
-                        SfxType.PISTOL -> 0.16f
-                        SfxType.SHOTGUN -> 0.30f
-                        SfxType.TECH_RIFLE -> 0.18f
-                        SfxType.MELEE -> 0.15f
-                        SfxType.RELOAD -> 0.36f
-                        SfxType.SANDEVISTAN_ON -> 0.55f
-                        SfxType.SANDEVISTAN_OFF -> 0.35f
-                        SfxType.DASH -> 0.22f
-                        SfxType.HIT -> 0.09f
-                        SfxType.KILL -> 0.24f
-                        SfxType.PICKUP -> 0.16f
-                        SfxType.HACK -> 0.34f
-                        SfxType.INSTALL -> 0.42f
-                        SfxType.HURT -> 0.20f
-                        SfxType.CAR_REV -> 0.32f
-                        SfxType.NITRO -> 0.40f
-                    }
-                    if (voices.size < 14) voices.add(Voice(next, 0f, dur))
-                }
-
-                if (muted) {
-                    pcm.fill(0.toShort())
-                    voices.clear()
-                    try {
-                        built.write(pcm, 0, chunkSize)
-                    } catch (_: Throwable) {
-                        break
-                    }
-                    continue
-                }
-
-                val sandy = sandevistanActive
-                val tempoScale = if (sandy) 0.40 else 1.0
-                val stepsPerSec = 7.2 * tempoScale
-                val lpAlpha = if (sandy) 0.08f else 0.72f
-
-                for (i in 0 until chunkSize) {
-                    rng = rng xor (rng shl 13)
-                    rng = rng xor (rng ushr 17)
-                    rng = rng xor (rng shl 5)
-                    val noise = ((rng and 0xFFFF) / 32768f) - 1f
-
-                    musicBeatPos += stepsPerSec * dt
-                    val step = musicBeatPos.toInt() and 15
-                    val frac = (musicBeatPos - floor(musicBeatPos)).toFloat()
-
-                    val bassFreq = bassNotes[step] * (if (sandy) 0.78f else 1f)
-                    bassPhase = (bassPhase + bassFreq * dt) % 1.0
-                    val sawBass = (bassPhase.toFloat() * 2f - 1f) * (1f - frac * 0.45f)
-
-                    val arpFreq = arpNotes[step] * (if (sandy) 0.75f else 1f)
-                    arpPhase = (arpPhase + arpFreq * dt) % 1.0
-                    val sqArp = (if (arpPhase < 0.35) 1f else -1f) * max(0f, 1f - frac * 2.4f)
-
-                    val kickEnv = if ((step and 3) == 0 && frac < 0.35f) (1f - frac / 0.35f) else 0f
-                    val kick = if (kickEnv > 0f) sin(2.0 * PI * (48.0 + 110.0 * kickEnv) * frac).toFloat() * kickEnv else 0f
-                    val snareEnv = if ((step == 4 || step == 12) && frac < 0.25f) (1f - frac / 0.25f) else 0f
-                    val snare = if (snareEnv > 0f) noise * snareEnv * 0.45f else 0f
-
-                    val musicSample = sawBass * 0.14f + sqArp * 0.055f + kick * 0.22f + snare * 0.14f
-                    lpState += lpAlpha * (musicSample - lpState)
-                    var sample = lpState
-
-                    var idx = voices.size - 1
-                    while (idx >= 0) {
-                        val v = voices[idx]
-                        val t = v.ageSec
-                        val u = (t / v.durationSec).coerceIn(0f, 1f)
-                        val env = 1f - u
-                        val sfx = when (v.type) {
-                            SfxType.PISTOL -> {
-                                val punch = sin(2.0 * PI * (180.0 * env + 55.0) * t).toFloat() * env * 0.65f
-                                val crack = noise * (env * env) * 0.75f
-                                punch + crack
-                            }
-                            SfxType.SHOTGUN -> {
-                                val boom = sin(2.0 * PI * (110.0 * env + 36.0) * t).toFloat() * env * 0.85f
-                                val blast = noise * env * 0.9f
-                                boom + blast
-                            }
-                            SfxType.TECH_RIFLE -> {
-                                val zap = sin(2.0 * PI * (920.0 * env + 180.0) * t).toFloat() * env * 0.55f
-                                zap + noise * (env * env) * 0.35f
-                            }
-                            SfxType.MELEE -> {
-                                val swish = noise * sin(PI * u).toFloat() * 0.6f
-                                val ring = sin(2.0 * PI * (680.0 + 240.0 * u) * t).toFloat() * env * 0.28f
-                                swish + ring
-                            }
-                            SfxType.RELOAD -> {
-                                val click1 = if (u in 0.05f..0.18f) noise * 0.5f + sin(2.0 * PI * 900.0 * t).toFloat() * 0.3f else 0f
-                                val click2 = if (u in 0.60f..0.82f) noise * 0.55f + sin(2.0 * PI * 1350.0 * t).toFloat() * 0.35f else 0f
-                                click1 + click2
-                            }
-                            SfxType.SANDEVISTAN_ON -> {
-                                val sweepFreq = 460.0 * (1.0 - u * 0.84)
-                                sin(2.0 * PI * sweepFreq * t).toFloat() * env * 0.7f +
-                                    sin(2.0 * PI * (sweepFreq * 0.5) * t).toFloat() * env * 0.4f
-                            }
-                            SfxType.SANDEVISTAN_OFF -> {
-                                val sweepFreq = 90.0 + 380.0 * u
-                                sin(2.0 * PI * sweepFreq * t).toFloat() * env * 0.5f
-                            }
-                            SfxType.DASH -> {
-                                val whoosh = noise * sin(PI * u).toFloat() * 0.65f
-                                val sub = sin(2.0 * PI * (160.0 - 95.0 * u) * t).toFloat() * env * 0.35f
-                                whoosh + sub
-                            }
-                            SfxType.HIT -> sin(2.0 * PI * (520.0 - 220.0 * u) * t).toFloat() * env * 0.55f
-                            SfxType.KILL -> {
-                                val f = if (u < 0.5f) 440.0 else 660.0
-                                sin(2.0 * PI * f * t).toFloat() * env * 0.5f
-                            }
-                            SfxType.PICKUP -> sin(2.0 * PI * (520.0 + 480.0 * u) * t).toFloat() * env * 0.45f
-                            SfxType.HACK -> {
-                                val stepF = when ((u * 5f).toInt()) {
-                                    0 -> 580.0
-                                    1 -> 820.0
-                                    2 -> 640.0
-                                    3 -> 980.0
-                                    else -> 1240.0
-                                }
-                                (if (sin(2.0 * PI * stepF * t) >= 0) 1f else -1f) * env * 0.35f
-                            }
-                            SfxType.INSTALL -> sin(2.0 * PI * (220.0 + 660.0 * u) * t).toFloat() * sin(PI * u).toFloat() * 0.55f
-                            SfxType.HURT -> sin(2.0 * PI * (140.0 - 70.0 * u) * t).toFloat() * env * 0.7f + noise * env * 0.3f
-                            SfxType.CAR_REV -> {
-                                val f = 68.0 + 145.0 * sin(PI * u)
-                                ((t * f % 1.0).toFloat() * 2f - 1f) * env * 0.50f
-                            }
-                            SfxType.NITRO -> {
-                                val roar = noise * sin(PI * u).toFloat() * 0.6f
-                                val whine = sin(2.0 * PI * (180.0 + 520.0 * u) * t).toFloat() * env * 0.42f
-                                roar + whine
-                            }
-                        }
-                        sample += sfx
-                        v.ageSec += dt
-                        if (v.ageSec >= v.durationSec) voices.removeAt(idx)
-                        idx--
-                    }
-
-                    val clipped = (sample.coerceIn(-0.98f, 0.98f) * 32000f).toInt()
-                    pcm[i] = clipped.toShort()
-                }
-
-                try {
-                    built.write(pcm, 0, chunkSize)
-                } catch (_: Throwable) {
-                    break
-                }
-            }
-        } catch (_: Throwable) {
-        } finally {
-            try {
-                track?.stop()
-            } catch (_: Throwable) {
-            }
-            try {
-                track?.release()
-            } catch (_: Throwable) {
-            }
-        }
-    }
-}
-
-// ==================== HIGH-RES PROCEDURAL DOOM + VEHICLE ART GENERATOR ====================
-
-data class Tex2D(val w: Int, val h: Int, val pixels: IntArray)
-
-class ProceduralArt {
-    val texSize = 64
-    val wallTextures = Array(6) { IntArray(texSize * texSize) }
-    val floorTex = IntArray(texSize * texSize)
-    val ceilTex = IntArray(texSize * texSize)
-
-    val spSize = 32
-    val enemySprites = HashMap<Pair<EnemyRole, Int>, Tex2D>()
-    val pickupSprites = HashMap<PickupType, Tex2D>()
-    val stationSprites = HashMap<StationType, Tex2D>()
-
-    // HIGH-QUALITY 128x80 MULTI-ANGLE VEHICLE TEXTURES (4 models x 3 angles = 12 textures!)
-    val vehicleTextures = HashMap<Pair<VehicleModel, VehicleView>, Tex2D>()
-
-    val wpSize = 64
-    val weaponSprites = HashMap<WeaponType, IntArray>()
-    val muzzleFlashSprite = IntArray(32 * 32)
-
-    init {
-        buildWallTextures()
-        buildFloorAndCeiling()
-        buildEnemySprites()
-        buildPickupSprites()
-        buildStationSprites()
-        buildHighResVehicleTextures()
-        buildWeaponSprites()
-    }
-
-    private fun hash(x: Int, y: Int, seed: Int): Int {
-        var h = x * 374761393 + y * 668265263 + seed * 1442695041
-        h = (h xor (h ushr 13)) * 1274126177
-        return h xor (h ushr 16)
-    }
-
-    private fun rgb(r: Int, g: Int, b: Int, a: Int = 255): Int {
-        return (a.coerceIn(0, 255) shl 24) or
-            (r.coerceIn(0, 255) shl 16) or
-            (g.coerceIn(0, 255) shl 8) or
-            b.coerceIn(0, 255)
-    }
-
-    private fun shadeRgb(r: Int, g: Int, b: Int, mult: Float): Int =
-        rgb((r * mult).toInt(), (g * mult).toInt(), (b * mult).toInt())
-
-    private fun setPx(buf: IntArray, w: Int, h: Int, x: Int, y: Int, col: Int) {
-        if (x in 0 until w && y in 0 until h) buf[y * w + x] = col
-    }
-
-    private fun blendPx(buf: IntArray, w: Int, h: Int, x: Int, y: Int, col: Int, alpha: Float) {
-        if (x !in 0 until w || y !in 0 until h) return
-        val dst = buf[y * w + x]
-        if ((dst ushr 24) == 0) {
-            buf[y * w + x] = col
-            return
-        }
-        val inv = 1f - alpha
-        val r = (((dst ushr 16) and 0xFF) * inv + ((col ushr 16) and 0xFF) * alpha).toInt()
-        val g = (((dst ushr 8) and 0xFF) * inv + ((col ushr 8) and 0xFF) * alpha).toInt()
-        val b = ((dst and 0xFF) * inv + (col and 0xFF) * alpha).toInt()
-        buf[y * w + x] = rgb(r, g, b)
-    }
-
-    private fun fillRect(buf: IntArray, w: Int, h: Int, x0: Int, y0: Int, rw: Int, rh: Int, col: Int) {
-        for (y in y0 until y0 + rh) {
-            for (x in x0 until x0 + rw) setPx(buf, w, h, x, y, col)
-        }
-    }
-
-    private fun fillRectSq(buf: IntArray, size: Int, x0: Int, y0: Int, rw: Int, rh: Int, col: Int) =
-        fillRect(buf, size, size, x0, y0, rw, rh, col)
-
-    private fun fillGradientRect(
-        buf: IntArray, w: Int, h: Int,
-        x0: Int, y0: Int, rw: Int, rh: Int,
-        r0: Int, g0: Int, b0: Int,
-        r1: Int, g1: Int, b1: Int,
-        specularRow: Float = 0.28f
-    ) {
-        val denom = max(1, rh - 1).toFloat()
-        for (dy in 0 until rh) {
-            val t = dy / denom
-            val spec = max(0f, 1f - abs(t - specularRow) * 7.5f) * 58f
-            val r = (r0 + (r1 - r0) * t + spec).toInt()
-            val g = (g0 + (g1 - g0) * t + spec).toInt()
-            val b = (b0 + (b1 - b0) * t + spec).toInt()
-            val col = rgb(r, g, b)
-            for (dx in 0 until rw) {
-                val edge = if (dx < 2 || dx >= rw - 2) 0.72f else 1f
-                setPx(buf, w, h, x0 + dx, y0 + dy, if (edge < 1f) shadeRgb(r, g, b, edge) else col)
-            }
-        }
-    }
-
-    private fun fillTrapezoid(
-        buf: IntArray, w: Int, h: Int,
-        yTop: Int, yBot: Int,
-        xTopL: Float, xTopR: Float,
-        xBotL: Float, xBotR: Float,
-        r0: Int, g0: Int, b0: Int,
-        r1: Int, g1: Int, b1: Int,
-        glassSheen: Boolean = false
-    ) {
-        val denom = max(1, yBot - yTop).toFloat()
-        for (y in yTop..yBot) {
-            val t = (y - yTop) / denom
-            val xl = (xTopL + (xBotL - xTopL) * t).toInt()
-            val xr = (xTopR + (xBotR - xTopR) * t).toInt()
-            for (x in xl..xr) {
-                var r = (r0 + (r1 - r0) * t).toInt()
-                var g = (g0 + (g1 - g0) * t).toInt()
-                var b = (b0 + (b1 - b0) * t).toInt()
-                if (glassSheen) {
-                    val diag = (x + y * 2) % 24
-                    if (diag in 0..3) {
-                        r += 48; g += 78; b += 98
-                    }
-                }
-                if (x == xl || x == xr || y == yTop) {
-                    r = (r * 0.55f).toInt(); g = (g * 0.55f).toInt(); b = (b * 0.55f).toInt()
-                }
-                setPx(buf, w, h, x, y, rgb(r, g, b))
-            }
-        }
-    }
-
-    private fun drawGlowLight(buf: IntArray, w: Int, h: Int, cx: Int, cy: Int, rx: Int, ry: Int, coreCol: Int, glowCol: Int) {
-        for (y in (cy - ry - 4)..(cy + ry + 4)) {
-            for (x in (cx - rx - 5)..(cx + rx + 5)) {
-                val nx = (x - cx).toFloat() / max(1, rx)
-                val ny = (y - cy).toFloat() / max(1, ry)
-                val d = hypot(nx, ny)
-                when {
-                    d <= 0.72f -> setPx(buf, w, h, x, y, coreCol)
-                    d <= 1.15f -> setPx(buf, w, h, x, y, glowCol)
-                    d <= 1.85f -> blendPx(buf, w, h, x, y, glowCol, (1f - (d - 1.15f) / 0.70f) * 0.48f)
-                }
-            }
-        }
-    }
-
-    private fun drawDetailedWheel(buf: IntArray, w: Int, h: Int, cx: Int, cy: Int, radius: Int, rimR: Int, rimG: Int, rimB: Int) {
-        for (y in (cy - radius)..(cy + radius)) {
-            for (x in (cx - radius)..(cx + radius)) {
-                val dx = x - cx
-                val dy = y - cy
-                val d = hypot(dx.toFloat(), dy.toFloat())
-                if (d > radius) continue
-                val col = when {
-                    d > radius * 0.72f -> {
-                        val tread = if (((x + y) and 3) == 0) 6 else 0
-                        rgb(18 + tread, 20 + tread, 26 + tread)
-                    }
-                    d > radius * 0.62f -> rgb(rimR, rimG, rimB)
-                    d > radius * 0.24f -> {
-                        val ang = atan2(dy.toFloat(), dx.toFloat())
-                        val spoke = abs(sin(ang * 2.5f))
-                        if (spoke > 0.72f) rgb(165, 178, 196)
-                        else if (dx > 0 && d < radius * 0.50f) rgb(235, 45, 55)
-                        else rgb(32, 36, 46)
-                    }
-                    else -> rgb(210, 220, 235)
-                }
-                setPx(buf, w, h, x, y, col)
-            }
-        }
-    }
-
-    private fun buildHighResVehicleTextures() {
-        val w = 128
-        val h = 80
-
-        for (model in VehicleModel.values()) {
-            val br = model.bodyR
-            val bg = model.bodyG
-            val bb = model.bodyB
-            val ar = model.accentR
-            val ag = model.accentG
-            val ab = model.accentB
-            val accentCol = rgb(ar, ag, ab)
-            val isPolice = model == VehicleModel.NCPD_INTERCEPTOR
-
-            // ---------- 1. FRONT VIEW (128x80) ----------
-            run {
-                val buf = IntArray(w * h)
-                fillRect(buf, w, h, 14, 70, 100, 7, rgb(8, 10, 16))
-                for (x in 20..108) {
-                    val edge = 1f - abs(x - 64f) / 48f
-                    setPx(buf, w, h, x, 73, shadeRgb(ar, ag, ab, 0.35f + edge * 0.65f))
-                    setPx(buf, w, h, x, 74, shadeRgb(ar, ag, ab, 0.25f + edge * 0.45f))
-                }
-
-                if (model.isBike) {
-                    fillGradientRect(buf, w, h, 52, 46, 24, 27, 22, 24, 30, 12, 14, 18, 0.2f)
-                    for (ty in 48..70 step 4) fillRect(buf, w, h, 56, ty, 16, 1, rgb(36, 40, 48))
-                    fillGradientRect(buf, w, h, 47, 26, 5, 36, 175, 185, 200, 90, 96, 110, 0.3f)
-                    fillGradientRect(buf, w, h, 76, 26, 5, 36, 175, 185, 200, 90, 96, 110, 0.3f)
-                    fillTrapezoid(buf, w, h, 12, 30, 52f, 76f, 38f, 90f, 22, 48, 72, 10, 22, 38, glassSheen = true)
-                    fillTrapezoid(buf, w, h, 28, 52, 36f, 92f, 44f, 84f, br, bg, bb, (br * 0.55f).toInt(), (bg * 0.55f).toInt(), (bb * 0.55f).toInt())
-                    fillRect(buf, w, h, 24, 24, 80, 4, rgb(42, 46, 56))
-                    fillRect(buf, w, h, 22, 23, 10, 6, accentCol)
-                    fillRect(buf, w, h, 96, 23, 10, 6, accentCol)
-                    drawGlowLight(buf, w, h, 51, 38, 8, 4, rgb(255, 255, 255), accentCol)
-                    drawGlowLight(buf, w, h, 77, 38, 8, 4, rgb(255, 255, 255), accentCol)
-                    fillRect(buf, w, h, 58, 44, 12, 2, rgb(255, 220, 60))
-                } else {
-                    fillGradientRect(buf, w, h, 14, 52, 18, 21, 22, 24, 30, 12, 13, 18, 0.15f)
-                    fillGradientRect(buf, w, h, 96, 52, 18, 21, 22, 24, 30, 12, 13, 18, 0.15f)
-                    fillRect(buf, w, h, 18, 30, 11, 5, shadeRgb(br, bg, bb, 0.85f))
-                    fillRect(buf, w, h, 99, 30, 11, 5, shadeRgb(br, bg, bb, 0.85f))
-                    fillRect(buf, w, h, 18, 34, 10, 1, accentCol)
-                    fillRect(buf, w, h, 100, 34, 10, 1, accentCol)
-
-                    if (isPolice) {
-                        fillRect(buf, w, h, 44, 11, 40, 5, rgb(30, 34, 42))
-                        drawGlowLight(buf, w, h, 51, 13, 8, 3, rgb(255, 230, 230), rgb(255, 25, 55))
-                        drawGlowLight(buf, w, h, 77, 13, 8, 3, rgb(230, 245, 255), rgb(30, 140, 255))
-                    }
-
-                    fillTrapezoid(buf, w, h, 16, 22, 36f, 92f, 30f, 98f, br, bg, bb, (br * 0.85f).toInt(), (bg * 0.85f).toInt(), (bb * 0.85f).toInt())
-                    fillTrapezoid(buf, w, h, 21, 37, 32f, 96f, 22f, 106f, 24, 56, 86, 10, 20, 36, glassSheen = true)
-                    fillTrapezoid(buf, w, h, 37, 49, 18f, 110f, 11f, 117f,
-                        min(255, br + 24), min(255, bg + 24), min(255, bb + 24),
-                        (br * 0.72f).toInt(), (bg * 0.72f).toInt(), (bb * 0.72f).toInt()
-                    )
-                    fillRect(buf, w, h, 38, 40, 16, 5, rgb(18, 20, 28))
-                    fillRect(buf, w, h, 74, 40, 16, 5, rgb(18, 20, 28))
-                    fillRect(buf, w, h, 40, 42, 12, 1, accentCol)
-                    fillRect(buf, w, h, 76, 42, 12, 1, accentCol)
-
-                    fillGradientRect(buf, w, h, 10, 48, 108, 17, br, bg, bb, (br * 0.5f).toInt(), (bg * 0.5f).toInt(), (bb * 0.5f).toInt(), 0.25f)
-                    if (isPolice) {
-                        fillRect(buf, w, h, 42, 38, 44, 11, rgb(225, 232, 242))
-                        fillRect(buf, w, h, 40, 47, 4, 21, rgb(90, 100, 116))
-                        fillRect(buf, w, h, 84, 47, 4, 21, rgb(90, 100, 116))
-                        fillRect(buf, w, h, 40, 53, 48, 3, rgb(110, 122, 138))
-                    }
-
-                    fillRect(buf, w, h, 36, 54, 56, 10, rgb(12, 14, 20))
-                    for (gx in 38..90 step 4) fillRect(buf, w, h, gx, 55, 1, 8, rgb(28, 34, 46))
-                    for (gy in 56..62 step 3) fillRect(buf, w, h, 37, gy, 54, 1, rgb(28, 34, 46))
-
-                    fillRect(buf, w, h, 12, 65, 104, 3, rgb(20, 24, 32))
-                    fillRect(buf, w, h, 16, 66, 96, 1, accentCol)
-                    drawGlowLight(buf, w, h, 24, 52, 11, 3, rgb(255, 255, 255), accentCol)
-                    drawGlowLight(buf, w, h, 104, 52, 11, 3, rgb(255, 255, 255), accentCol)
-                    fillRect(buf, w, h, 60, 50, 8, 3, accentCol)
-                }
-                vehicleTextures[model to VehicleView.FRONT] = Tex2D(w, h, buf)
-            }
-
-            // ---------- 2. SIDE VIEW (128x80) ----------
-            run {
-                val buf = IntArray(w * h)
-                fillRect(buf, w, h, 10, 69, 108, 7, rgb(8, 10, 16))
-                for (x in 18..110) {
-                    setPx(buf, w, h, x, 72, shadeRgb(ar, ag, ab, 0.85f))
-                    setPx(buf, w, h, x, 73, shadeRgb(ar, ag, ab, 0.42f))
-                }
-
-                if (model.isBike) {
-                    drawDetailedWheel(buf, w, h, 26, 58, 15, ar, ag, ab)
-                    drawDetailedWheel(buf, w, h, 102, 58, 15, ar, ag, ab)
-                    fillGradientRect(buf, w, h, 32, 46, 62, 16, 48, 52, 64, 24, 26, 34, 0.3f)
-                    fillRect(buf, w, h, 46, 52, 32, 8, rgb(125, 138, 156))
-                    fillTrapezoid(buf, w, h, 24, 48, 76f, 102f, 44f, 114f, br, bg, bb, (br * 0.65f).toInt(), (bg * 0.65f).toInt(), (bb * 0.65f).toInt())
-                    fillTrapezoid(buf, w, h, 30, 44, 18f, 52f, 26f, 66f, br, bg, bb, (br * 0.7f).toInt(), (bg * 0.7f).toInt(), (bb * 0.7f).toInt())
-                    fillTrapezoid(buf, w, h, 16, 28, 76f, 88f, 84f, 104f, 24, 62, 92, 12, 24, 40, glassSheen = true)
-                    fillRect(buf, w, h, 42, 36, 26, 7, rgb(22, 22, 28))
-                    fillRect(buf, w, h, 30, 43, 74, 2, accentCol)
-                    drawGlowLight(buf, w, h, 112, 38, 6, 3, rgb(255, 255, 255), accentCol)
-                    drawGlowLight(buf, w, h, 18, 34, 5, 3, rgb(255, 180, 180), rgb(255, 25, 45))
-                } else {
-                    fillRect(buf, w, h, 7, 29, 16, 4, shadeRgb(br, bg, bb, 0.75f))
-                    fillRect(buf, w, h, 12, 33, 4, 7, rgb(24, 26, 34))
-
-                    if (isPolice) {
-                        fillRect(buf, w, h, 52, 13, 18, 5, rgb(32, 36, 46))
-                        drawGlowLight(buf, w, h, 57, 15, 5, 3, rgb(255, 220, 220), rgb(255, 25, 55))
-                        drawGlowLight(buf, w, h, 66, 15, 5, 3, rgb(220, 245, 255), rgb(35, 145, 255))
-                    }
-
-                    fillTrapezoid(buf, w, h, 18, 38, 36f, 76f, 20f, 96f, br, bg, bb, (br * 0.8f).toInt(), (bg * 0.8f).toInt(), (bb * 0.8f).toInt())
-                    fillTrapezoid(buf, w, h, 21, 37, 40f, 74f, 29f, 91f, 26, 58, 88, 10, 20, 36, glassSheen = true)
-                    fillRect(buf, w, h, 59, 21, 3, 16, rgb(22, 26, 34))
-
-                    fillTrapezoid(buf, w, h, 37, 50, 10f, 115f, 8f, 121f,
-                        min(255, br + 22), min(255, bg + 22), min(255, bb + 22),
-                        (br * 0.75f).toInt(), (bg * 0.75f).toInt(), (bb * 0.75f).toInt()
-                    )
-                    fillGradientRect(buf, w, h, 8, 49, 113, 14, br, bg, bb, (br * 0.45f).toInt(), (bg * 0.45f).toInt(), (bb * 0.45f).toInt(), 0.22f)
-
-                    if (isPolice) {
-                        fillGradientRect(buf, w, h, 42, 39, 38, 22, 232, 238, 245, 180, 190, 205, 0.25f)
-                        fillRect(buf, w, h, 48, 47, 26, 4, rgb(35, 115, 255))
-                    }
-
-                    fillRect(buf, w, h, 44, 38, 1, 23, rgb(18, 20, 28))
-                    fillRect(buf, w, h, 78, 38, 1, 23, rgb(18, 20, 28))
-                    fillRect(buf, w, h, 28, 47, 14, 7, rgb(14, 16, 24))
-                    fillRect(buf, w, h, 10, 52, 108, 2, accentCol)
-                    fillRect(buf, w, h, 10, 62, 108, 3, rgb(18, 20, 28))
-
-                    fillRect(buf, w, h, 16, 47, 28, 18, rgb(10, 12, 18))
-                    fillRect(buf, w, h, 84, 47, 28, 18, rgb(10, 12, 18))
-                    drawDetailedWheel(buf, w, h, 30, 59, 13, ar, ag, ab)
-                    drawDetailedWheel(buf, w, h, 98, 59, 13, ar, ag, ab)
-
-                    drawGlowLight(buf, w, h, 118, 47, 5, 3, rgb(255, 255, 255), accentCol)
-                    drawGlowLight(buf, w, h, 10, 45, 5, 3, rgb(255, 190, 190), rgb(255, 25, 55))
-                }
-                vehicleTextures[model to VehicleView.SIDE] = Tex2D(w, h, buf)
-            }
-
-            // ---------- 3. REAR VIEW (128x80) ----------
-            run {
-                val buf = IntArray(w * h)
-                fillRect(buf, w, h, 14, 70, 100, 7, rgb(8, 10, 16))
-                for (x in 20..108) {
-                    val edge = 1f - abs(x - 64f) / 48f
-                    setPx(buf, w, h, x, 73, shadeRgb(255, 30, 60, 0.35f + edge * 0.65f))
-                    setPx(buf, w, h, x, 74, shadeRgb(ar, ag, ab, 0.25f + edge * 0.45f))
-                }
-
-                if (model.isBike) {
-                    fillGradientRect(buf, w, h, 48, 44, 32, 29, 20, 22, 28, 10, 12, 16, 0.2f)
-                    fillTrapezoid(buf, w, h, 24, 46, 44f, 84f, 36f, 92f, br, bg, bb, (br * 0.55f).toInt(), (bg * 0.55f).toInt(), (bb * 0.55f).toInt())
-                    drawGlowLight(buf, w, h, 64, 33, 18, 3, rgb(255, 210, 210), rgb(255, 25, 55))
-                    drawGlowLight(buf, w, h, 42, 54, 4, 4, rgb(255, 200, 90), rgb(255, 85, 20))
-                    drawGlowLight(buf, w, h, 86, 54, 4, 4, rgb(255, 200, 90), rgb(255, 85, 20))
-                } else {
-                    fillGradientRect(buf, w, h, 12, 52, 20, 21, 20, 22, 28, 10, 12, 16, 0.15f)
-                    fillGradientRect(buf, w, h, 96, 52, 20, 21, 20, 22, 28, 10, 12, 16, 0.15f)
-
-                    if (isPolice) {
-                        fillRect(buf, w, h, 44, 11, 40, 5, rgb(30, 34, 42))
-                        drawGlowLight(buf, w, h, 51, 13, 8, 3, rgb(255, 230, 230), rgb(255, 25, 55))
-                        drawGlowLight(buf, w, h, 77, 13, 8, 3, rgb(230, 245, 255), rgb(30, 140, 255))
-                    }
-
-                    fillTrapezoid(buf, w, h, 16, 36, 34f, 94f, 20f, 108f, br, bg, bb, (br * 0.7f).toInt(), (bg * 0.7f).toInt(), (bb * 0.7f).toInt())
-                    fillTrapezoid(buf, w, h, 20, 35, 38f, 90f, 28f, 100f, 16, 22, 32, 8, 10, 16)
-                    for (ly in 23..33 step 3) fillRect(buf, w, h, 34, ly, 60, 1, rgb(42, 48, 60))
-
-                    fillRect(buf, w, h, 14, 34, 100, 4, shadeRgb(br, bg, bb, 0.88f))
-                    fillRect(buf, w, h, 16, 34, 96, 1, accentCol)
-
-                    fillGradientRect(buf, w, h, 10, 38, 108, 28, br, bg, bb, (br * 0.45f).toInt(), (bg * 0.45f).toInt(), (bb * 0.45f).toInt(), 0.25f)
-                    fillRect(buf, w, h, 22, 56, 84, 11, rgb(14, 16, 22))
-                    for (fx in 36..92 step 10) fillRect(buf, w, h, fx, 57, 2, 9, rgb(34, 38, 48))
-
-                    fillRect(buf, w, h, 14, 42, 100, 7, rgb(18, 10, 16))
-                    drawGlowLight(buf, w, h, 32, 45, 16, 3, rgb(255, 220, 220), rgb(255, 20, 55))
-                    drawGlowLight(buf, w, h, 64, 45, 20, 2, rgb(255, 120, 140), rgb(255, 20, 55))
-                    drawGlowLight(buf, w, h, 96, 45, 16, 3, rgb(255, 220, 220), rgb(255, 20, 55))
-
-                    fillRect(buf, w, h, 54, 51, 20, 6, rgb(12, 24, 34))
-                    fillRect(buf, w, h, 56, 53, 16, 2, accentCol)
-
-                    drawGlowLight(buf, w, h, 28, 62, 4, 3, rgb(180, 240, 255), accentCol)
-                    drawGlowLight(buf, w, h, 38, 62, 4, 3, rgb(180, 240, 255), accentCol)
-                    drawGlowLight(buf, w, h, 90, 62, 4, 3, rgb(180, 240, 255), accentCol)
-                    drawGlowLight(buf, w, h, 100, 62, 4, 3, rgb(180, 240, 255), accentCol)
-                }
-                vehicleTextures[model to VehicleView.REAR] = Tex2D(w, h, buf)
-            }
-        }
-    }
-
-    private fun buildWallTextures() {
-        val w1 = wallTextures[1]
-        for (y in 0 until 64) {
-            for (x in 0 until 64) {
-                val n = (hash(x, y, 1) and 15) - 8
-                var c = rgb(24 + n, 26 + n, 38 + n)
-                if (y % 16 == 0 || x % 16 == 0) c = rgb(14, 15, 22)
-                val wx = x % 16
-                val wy = y % 16
-                if (wx in 3..12 && wy in 3..11) {
-                    val cell = (x / 16) * 7 + (y / 16) * 13
-                    c = when (cell % 5) {
-                        0 -> rgb(0, 225, 255)
-                        1 -> rgb(255, 45, 145)
-                        2 -> rgb(255, 200, 60)
-                        else -> rgb(16, 24, 38)
-                    }
-                    if (wy == 3 || wx == 3) c = rgb(40, 50, 70)
-                }
-                if (y in 58..63) {
-                    c = if ((x + y) % 8 < 4) rgb(40, 44, 54) else rgb(26, 28, 36)
-                }
-                w1[y * 64 + x] = c
-            }
-        }
-
-        val w2 = wallTextures[2]
-        for (y in 0 until 64) {
-            for (x in 0 until 64) {
-                val n = (hash(x, y, 2) and 23) - 11
-                var c = rgb(62 + n, 65 + n, 72 + n)
-                if (y == 0 || y == 32 || x == 0 || x == 32) c = rgb(36, 38, 44)
-                if (abs((x - 20) - (y / 2)) <= 0 && y in 6..42) c = rgb(22, 22, 26)
-                if (abs((x - 45) + (y / 3)) <= 0 && y in 18..50) c = rgb(22, 22, 26)
-                if (x in 10..24 && y in 10..22) {
-                    c = if (y % 3 == 0) rgb(18, 20, 24) else rgb(48, 52, 60)
-                }
-                if (y in 54..61) {
-                    c = if (((x + y) / 5) % 2 == 0) rgb(235, 195, 25) else rgb(24, 24, 28)
-                }
-                w2[y * 64 + x] = c
-            }
-        }
-
-        val w3 = wallTextures[3]
-        for (y in 0 until 64) {
-            for (x in 0 until 64) {
-                val n = (hash(x, y, 3) and 11) - 5
-                var c = rgb(18 + n, 14 + n, 30 + n)
-                if (x in 3..60 && y in 6..52) {
-                    c = when {
-                        x == 3 || x == 60 || y == 6 || y == 52 -> rgb(255, 30, 150)
-                        x == 5 || x == 58 || y == 8 || y == 50 -> rgb(0, 235, 255)
-                        y % 2 == 0 -> rgb(24, 14, 44)
-                        else -> rgb(16, 10, 32)
-                    }
-                }
-                w3[y * 64 + x] = c
-            }
-        }
-        fillRectSq(w3, 64, 12, 16, 40, 6, rgb(255, 50, 170))
-        fillRectSq(w3, 64, 16, 26, 32, 4, rgb(0, 240, 255))
-        fillRectSq(w3, 64, 14, 34, 14, 10, rgb(255, 220, 40))
-        fillRectSq(w3, 64, 32, 34, 18, 4, rgb(0, 255, 160))
-        fillRectSq(w3, 64, 32, 40, 12, 4, rgb(255, 60, 140))
-
-        val w4 = wallTextures[4]
-        for (y in 0 until 64) {
-            for (x in 0 until 64) {
-                val n = (hash(x, y, 4) and 9)
-                var c = rgb(20 + n, 28 + n, 34 + n)
-                if (x % 16 == 0 || x % 16 == 15) c = rgb(12, 16, 22)
-                if (y % 8 == 0) c = rgb(10, 14, 20)
-                if (x % 16 in 3..12 && y % 8 in 2..5) {
-                    val led = hash(x / 4, y / 8, 99) and 7
-                    c = when (led) {
-                        0 -> rgb(0, 255, 170)
-                        1 -> rgb(0, 220, 255)
-                        2 -> rgb(255, 70, 90)
-                        else -> rgb(14, 22, 28)
-                    }
-                }
-                w4[y * 64 + x] = c
-            }
-        }
-
-        val w5 = wallTextures[5]
-        for (y in 0 until 64) {
-            for (x in 0 until 64) {
-                val n = (hash(x, y, 5) and 9)
-                var c = rgb(20 + n, 40 + n, 48 + n)
-                if (x % 16 == 0 || y % 16 == 0) c = rgb(12, 26, 32)
-                if (y in 4..7 || y in 56..59) c = rgb(0, 225, 255)
-                w5[y * 64 + x] = c
-            }
-        }
-        fillRectSq(w5, 64, 28, 16, 8, 32, rgb(0, 250, 255))
-        fillRectSq(w5, 64, 16, 28, 32, 8, rgb(0, 250, 255))
-        wallTextures[0] = wallTextures[2]
-    }
-
-    private fun buildFloorAndCeiling() {
-        for (y in 0 until 64) {
-            for (x in 0 until 64) {
-                val n = (hash(x, y, 10) and 15) - 7
-                var f = rgb(28 + n, 30 + n, 36 + n)
-                if (x == 0 || y == 0) f = rgb(18, 42, 56)
-                if (x == 32 && y % 16 < 8) f = rgb(190, 165, 40)
-                if ((x == 1 || y == 1) && (x + y) % 4 == 0) f = rgb(0, 110, 145)
-                floorTex[y * 64 + x] = f
-
-                val cn = (hash(x, y, 20) and 9)
-                var c = rgb(12 + cn, 10 + cn, 24 + cn)
-                if (x % 32 == 0 || y % 32 == 0) c = rgb(26, 18, 46)
-                if (x in 28..35 && y in 28..35) c = rgb(45, 25, 85)
-                ceilTex[y * 64 + x] = c
-            }
-        }
-    }
-
-    private fun buildEnemySprites() {
-        for (role in EnemyRole.values()) {
-            for (frame in 0..3) {
-                val sp = IntArray(spSize * spSize)
-                val primary = when (role) {
-                    EnemyRole.RANGED_PUNK -> rgb(235, 35, 130)
-                    EnemyRole.MELEE_RUSHER -> rgb(255, 65, 35)
-                    EnemyRole.GANG_BOSS -> rgb(255, 195, 20)
-                    EnemyRole.NCPD_OFFICER -> rgb(45, 125, 255)
-                    EnemyRole.MAXTAC_ELITE -> rgb(0, 245, 255)
-                    EnemyRole.CIVILIAN -> rgb(75, 205, 165)
-                }
-                val armor = when (role) {
-                    EnemyRole.GANG_BOSS -> rgb(55, 25, 85)
-                    EnemyRole.MAXTAC_ELITE -> rgb(25, 35, 60)
-                    EnemyRole.NCPD_OFFICER -> rgb(24, 38, 72)
-                    EnemyRole.MELEE_RUSHER -> rgb(48, 22, 26)
-                    EnemyRole.CIVILIAN -> rgb(45, 58, 70)
-                    EnemyRole.RANGED_PUNK -> rgb(34, 28, 46)
-                }
-                val skin = rgb(215, 175, 150)
-
-                if (frame == 3) {
-                    fillRectSq(sp, 32, 4, 24, 24, 6, armor)
-                    fillRectSq(sp, 32, 8, 23, 12, 3, primary)
-                    fillRectSq(sp, 32, 22, 25, 5, 4, skin)
-                    fillRectSq(sp, 32, 10, 28, 12, 2, rgb(160, 15, 25))
-                } else {
-                    val walkShift = if (frame == 0) -1 else if (frame == 1) 1 else 0
-                    val isHeavy = role == EnemyRole.GANG_BOSS || role == EnemyRole.MAXTAC_ELITE
-                    val bodyW = if (isHeavy) 14 else 10
-                    val bodyX = 16 - bodyW / 2
-
-                    fillRectSq(sp, 32, 12, 3, 8, 7, skin)
-                    fillRectSq(sp, 32, 11, 2, 10, 3, if (role == EnemyRole.CIVILIAN) rgb(50, 40, 35) else primary)
-                    fillRectSq(sp, 32, 12, 5, 8, 2, if (role == EnemyRole.CIVILIAN) rgb(30, 30, 35) else rgb(0, 245, 255))
-
-                    fillRectSq(sp, 32, bodyX, 10, bodyW, 11, armor)
-                    fillRectSq(sp, 32, bodyX + 1, 11, bodyW - 2, 2, primary)
-                    fillRectSq(sp, 32, 14, 14, 4, 5, primary)
-
-                    fillRectSq(sp, 32, 11, 21 + max(0, walkShift), 4, 9, rgb(22, 24, 34))
-                    fillRectSq(sp, 32, 17, 21 + max(0, -walkShift), 4, 9, rgb(22, 24, 34))
-                    fillRectSq(sp, 32, 10, 29, 5, 2, primary)
-                    fillRectSq(sp, 32, 17, 29, 5, 2, primary)
-
-                    if (role == EnemyRole.MELEE_RUSHER) {
-                        val slashY = if (frame == 2) 8 else 14
-                        fillRectSq(sp, 32, bodyX - 4, slashY, 4, 8, armor)
-                        fillRectSq(sp, 32, bodyX + bodyW, slashY, 4, 8, armor)
-                        fillRectSq(sp, 32, bodyX - 6, slashY - 2, 2, 10, rgb(255, 50, 30))
-                        fillRectSq(sp, 32, bodyX + bodyW + 4, slashY - 2, 2, 10, rgb(255, 50, 30))
-                    } else if (role != EnemyRole.CIVILIAN) {
-                        fillRectSq(sp, 32, bodyX - 3, 12, 3, 8, armor)
-                        fillRectSq(sp, 32, bodyX + bodyW, 11, 5, 4, armor)
-                        fillRectSq(sp, 32, bodyX + bodyW + 2, 11, 6, 3, rgb(180, 195, 210))
-                        if (frame == 2) {
-                            fillRectSq(sp, 32, bodyX + bodyW + 6, 9, 5, 7, rgb(255, 235, 80))
-                            fillRectSq(sp, 32, bodyX + bodyW + 7, 10, 3, 5, rgb(255, 255, 255))
-                        }
-                    } else {
-                        fillRectSq(sp, 32, bodyX - 3, 11 + walkShift, 3, 9, armor)
-                        fillRectSq(sp, 32, bodyX + bodyW, 11 - walkShift, 3, 9, armor)
-                    }
-                }
-                enemySprites[role to frame] = Tex2D(32, 32, sp)
-            }
-        }
-    }
-
-    private fun buildPickupSprites() {
-        val c = IntArray(spSize * spSize)
-        fillRectSq(c, 32, 8, 12, 16, 12, rgb(255, 200, 25))
-        fillRectSq(c, 32, 10, 14, 12, 8, rgb(40, 32, 10))
-        fillRectSq(c, 32, 12, 16, 8, 4, rgb(255, 235, 90))
-        pickupSprites[PickupType.CREDITS] = Tex2D(32, 32, c)
-
-        val a = IntArray(spSize * spSize)
-        fillRectSq(a, 32, 7, 13, 18, 13, rgb(30, 95, 50))
-        fillRectSq(a, 32, 9, 15, 14, 3, rgb(0, 255, 120))
-        fillRectSq(a, 32, 11, 20, 3, 4, rgb(240, 200, 60))
-        fillRectSq(a, 32, 16, 20, 3, 4, rgb(240, 200, 60))
-        pickupSprites[PickupType.AMMO] = Tex2D(32, 32, a)
-
-        val m = IntArray(spSize * spSize)
-        fillRectSq(m, 32, 8, 13, 16, 13, rgb(235, 240, 248))
-        fillRectSq(m, 32, 14, 15, 4, 9, rgb(255, 35, 65))
-        fillRectSq(m, 32, 11, 18, 10, 3, rgb(255, 35, 65))
-        pickupSprites[PickupType.MEDKIT] = Tex2D(32, 32, m)
-
-        val s = IntArray(spSize * spSize)
-        fillRectSq(s, 32, 9, 13, 14, 12, rgb(165, 55, 255))
-        fillRectSq(s, 32, 11, 15, 10, 8, rgb(32, 16, 52))
-        fillRectSq(s, 32, 13, 17, 6, 4, rgb(0, 240, 255))
-        pickupSprites[PickupType.SCRAP] = Tex2D(32, 32, s)
-    }
-
-    private fun buildStationSprites() {
-        val r = IntArray(spSize * spSize)
-        fillRectSq(r, 32, 5, 4, 22, 26, rgb(22, 46, 58))
-        fillRectSq(r, 32, 7, 6, 18, 12, rgb(8, 22, 32))
-        fillRectSq(r, 32, 14, 7, 4, 10, rgb(0, 245, 255))
-        fillRectSq(r, 32, 11, 10, 10, 4, rgb(0, 245, 255))
-        fillRectSq(r, 32, 8, 20, 16, 8, rgb(42, 74, 88))
-        stationSprites[StationType.RIPPERDOC] = Tex2D(32, 32, r)
-
-        val sh = IntArray(spSize * spSize)
-        fillRectSq(sh, 32, 4, 5, 24, 25, rgb(48, 32, 18))
-        fillRectSq(sh, 32, 6, 7, 20, 11, rgb(24, 14, 10))
-        fillRectSq(sh, 32, 8, 11, 16, 4, rgb(255, 185, 20))
-        fillRectSq(sh, 32, 10, 15, 4, 3, rgb(255, 185, 20))
-        fillRectSq(sh, 32, 6, 20, 20, 3, rgb(255, 120, 20))
-        stationSprites[StationType.SHOP] = Tex2D(32, 32, sh)
-
-        val t = IntArray(spSize * spSize)
-        fillRectSq(t, 32, 8, 6, 16, 24, rgb(22, 32, 28))
-        fillRectSq(t, 32, 10, 8, 12, 10, rgb(6, 24, 14))
-        fillRectSq(t, 32, 11, 10, 10, 2, rgb(0, 255, 120))
-        fillRectSq(t, 32, 11, 14, 7, 2, rgb(0, 255, 120))
-        fillRectSq(t, 32, 14, 2, 4, 4, rgb(0, 255, 170))
-        stationSprites[StationType.TERMINAL] = Tex2D(32, 32, t)
-    }
-
-    private fun buildWeaponSprites() {
-        val p = IntArray(wpSize * wpSize)
-        fillRectSq(p, 64, 25, 14, 14, 28, rgb(28, 32, 42))
-        fillRectSq(p, 64, 27, 12, 10, 24, rgb(48, 56, 72))
-        fillRectSq(p, 64, 29, 10, 6, 4, rgb(16, 18, 24))
-        fillRectSq(p, 64, 28, 14, 8, 3, rgb(110, 125, 145))
-        fillRectSq(p, 64, 26, 18, 2, 4, rgb(0, 245, 255))
-        fillRectSq(p, 64, 36, 18, 2, 4, rgb(0, 245, 255))
-        fillRectSq(p, 64, 31, 16, 2, 3, rgb(255, 95, 30))
-        fillRectSq(p, 64, 25, 26, 14, 2, rgb(0, 220, 255))
-        fillRectSq(p, 64, 24, 40, 16, 24, rgb(32, 30, 38))
-        fillRectSq(p, 64, 22, 44, 20, 20, rgb(46, 42, 54))
-        fillRectSq(p, 64, 26, 46, 12, 4, rgb(75, 70, 90))
-        weaponSprites[WeaponType.UNITY_M10] = p
-
-        val sg = IntArray(wpSize * wpSize)
-        fillRectSq(sg, 64, 20, 10, 10, 34, rgb(34, 38, 46))
-        fillRectSq(sg, 64, 34, 10, 10, 34, rgb(34, 38, 46))
-        fillRectSq(sg, 64, 22, 12, 6, 26, rgb(65, 72, 85))
-        fillRectSq(sg, 64, 36, 12, 6, 26, rgb(65, 72, 85))
-        fillRectSq(sg, 64, 18, 30, 28, 12, rgb(55, 36, 22))
-        fillRectSq(sg, 64, 22, 34, 20, 3, rgb(255, 165, 20))
-        fillRectSq(sg, 64, 24, 42, 16, 22, rgb(36, 34, 42))
-        weaponSprites[WeaponType.SHOTGUN] = sg
-
-        val tr = IntArray(wpSize * wpSize)
-        fillRectSq(tr, 64, 22, 8, 20, 36, rgb(22, 32, 46))
-        fillRectSq(tr, 64, 24, 10, 4, 28, rgb(0, 235, 255))
-        fillRectSq(tr, 64, 36, 10, 4, 28, rgb(0, 235, 255))
-        fillRectSq(tr, 64, 28, 14, 8, 22, rgb(60, 80, 110))
-        fillRectSq(tr, 64, 30, 18, 4, 14, rgb(180, 255, 255))
-        fillRectSq(tr, 64, 23, 44, 18, 20, rgb(30, 34, 48))
-        weaponSprites[WeaponType.TECH_RIFLE] = tr
-
-        val mb = IntArray(wpSize * wpSize)
-        for (i in 0 until 32) {
-            fillRectSq(mb, 64, 8 + i / 2, 46 - i, 4, 6, rgb(255, 65, 35))
-            fillRectSq(mb, 64, 9 + i / 2, 46 - i, 2, 4, rgb(255, 220, 120))
-            fillRectSq(mb, 64, 52 - i / 2, 46 - i, 4, 6, rgb(255, 65, 35))
-            fillRectSq(mb, 64, 53 - i / 2, 46 - i, 2, 4, rgb(255, 220, 120))
-        }
-        fillRectSq(mb, 64, 4, 46, 14, 18, rgb(40, 44, 58))
-        fillRectSq(mb, 64, 46, 46, 14, 18, rgb(40, 44, 58))
-        weaponSprites[WeaponType.MANTIS_BLADES] = mb
-
-        for (y in 0 until 32) {
-            for (x in 0 until 32) {
-                val dx = x - 16f
-                val dy = y - 16f
-                val d = hypot(dx, dy)
-                val ang = atan2(dy, dx)
-                val spike = 9f + 6f * abs(sin(ang * 4f))
-                if (d < spike) {
-                    muzzleFlashSprite[y * 32 + x] = when {
-                        d < 4.5f -> rgb(255, 255, 255)
-                        d < 9.5f -> rgb(255, 235, 90)
-                        else -> rgb(255, 110, 20)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ==================== MAIN GAME ENGINE & CRISP DOOM RAYCASTER ====================
-
 class GameEngine(private val appContext: Context) {
     val rw = 480
     val rh = 240
@@ -1265,53 +22,43 @@ class GameEngine(private val appContext: Context) {
     val frameBitmap: Bitmap = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
     private val zBuffer = FloatArray(rw)
 
+    val city = CyberCityMap()
     val art = ProceduralArt()
     val audio = CyberAudioEngine()
 
+    val mapW: Int get() = city.mapW
+    val mapH: Int get() = city.mapH
+    val worldMap: IntArray get() = city.worldMap
+    val floorMap: IntArray get() = city.floorMap
+
     @Volatile var paused: Boolean = false
 
-    val mapW = 16
-    val mapH = 16
-    val worldMap = intArrayOf(
-        1, 3, 1, 2, 1, 5, 5, 5, 1, 3, 1, 4, 4, 4, 1, 1,
-        3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
-        1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
-        3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 2,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
-        3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        1, 2, 3, 1, 2, 1, 3, 1, 2, 3, 1, 2, 3, 1, 2, 1
-    )
-
-    var playerX = 8.0f
-    var playerY = 13.0f
+    // Player state (starts in Downtown Corp Plaza!)
+    var playerX = 39.5f
+    var playerY = 41.5f
     var playerAngle = -PI.toFloat() / 2f
-    var baseMaxHp = 100
-    var hp = 100
-    var baseMaxRam = 8f
-    var ram = 8f
-    var credits = 500
+    var baseMaxHp = 110
+    var hp = 110
+    var baseMaxRam = 9f
+    var ram = 9f
+    var credits = 650
     var streetCred = 1
     var scXp = 0
     var scrapCount = 0
-    var medkits = 2
+    var medkits = 3
     var kills = 0
+    var carsDestroyed = 0
     var playerDead = false
     private var spawnGraceTimer = 0f
 
+    // Direct Ripperdoc & Garage upgrades
     var hpUpgradeLevel = 0
     var ramUpgradeLevel = 0
     var sandyUpgradeLevel = 0
-    var cyberCapacityMax = 45
+    var vehicleArmorLevel = 0
+    var cyberCapacityMax = 50
 
+    // Movement & Action inputs
     var moveForwardInput = 0f
     var moveStrafeInput = 0f
     var fireHeld = false
@@ -1320,6 +67,7 @@ class GameEngine(private val appContext: Context) {
     private var dashTimer = 0f
     var dashCooldown = 0f
 
+    // Cyber abilities
     var sandyCharge = 1f
     var sandyActive = false
     var camoActive = false
@@ -1327,12 +75,15 @@ class GameEngine(private val appContext: Context) {
     var camoCooldown = 0f
     var faceplateCooldown = 0f
 
+    // Player Vehicle state
     var inVehicle = false
     var vehicleSpeed = 0f
     var activeVehicleModel = VehicleModel.QUADRA_VTECH
+    var vehicleHp = VehicleModel.QUADRA_VTECH.maxHp
     val ownedVehicles = HashSet<VehicleModel>().apply { add(VehicleModel.QUADRA_VTECH) }
     var nitroTimer = 0f
 
+    // Weapon state
     var weaponIndex = 0
     var fireCooldown = 0f
     var reloadTimer = 0f
@@ -1343,22 +94,32 @@ class GameEngine(private val appContext: Context) {
     var hitMarkerTimer = 0f
     var hurtFlashTimer = 0f
 
+    // Wanted System (1-5 stars + real police chases)
     var wantedHeat = 0f
     var wantedStars = 0
     var wantedPhase = WantedPhase.CLEAN
     private var wantedDecayTimer = 0f
     private var ncpdSpawnTimer = 0f
+    private var sirenTimer = 0f
 
+    // Open-World streaming timers
+    private var ambientSpawnTimer = 0f
+    private var trafficSpawnTimer = 0f
+
+    // World Clock & Weather
     var worldMinutes = 22f * 60f + 30f
     var rainEnabled = true
     private var rainTick = 0f
 
-    var toastText = "חדר ניסיון פעיל • אויב אחד לפניך + רכב סייבר משופר"
+    // Toast
+    var toastText = "ברוך הבא לעיר CyberCity! הרכב שלך חונה לידך — צא לכביש!"
     var toastAccent = 0xFF00E5FF.toInt()
-    var toastTimer = 4.5f
+    var toastTimer = 5f
 
+    // World Lists
     private var nextId = 1
     val entities = ArrayList<Entity>()
+    val aiVehicles = ArrayList<AiVehicle>()
     val pickups = ArrayList<Pickup>()
     val sparks = ArrayList<Spark3D>()
     val stations = ArrayList<Station>()
@@ -1367,33 +128,36 @@ class GameEngine(private val appContext: Context) {
     val gangs = ArrayList<GangState>()
     var activeGig: GigState = GigState(
         id = 1,
-        title = "משימת ניסיון: חיסול יעד",
-        desc = "חסל את אויב הכנופיה במרכז החדר ואסוף €$",
-        type = GigType.KILL_BOSS,
-        targetX = 8f,
-        targetY = 5.5f,
-        rewardCredits = 250,
-        rewardSc = 40,
-        progress = 0,
-        goal = 1
+        title = "Gig: פשיטת פתיחה במרכז הניאון",
+        desc = "חסל 2 לוחמי כנופיה בשדרה הראשית",
+        type = GigType.CLEAR_SQUAD,
+        targetX = 39.5f,
+        targetY = 31.5f,
+        rewardCredits = 300,
+        rewardSc = 45,
+        goal = 2
     )
-    private var gigCycle = 1
+    private var gigCycle = 0
     var snapshotRevision = 0
 
     init {
         initCatalogs()
         loadProgress()
-        resetTestRoom()
+        resetCitySession()
     }
 
     private fun initCatalogs() {
         weapons.clear()
         weapons.addAll(
             listOf(
-                WeaponDef(WeaponType.UNITY_M10, "Unity M-10", 28, 0.24f, 12, 1.15f, 16f, 1, 0.014f, 0, false, owned = true, ammoInMag = 12, reserveAmmo = 60),
-                WeaponDef(WeaponType.SHOTGUN, "Crusher שוטגאן", 19, 0.70f, 6, 1.55f, 9.5f, 5, 0.085f, 320, false, owned = false, ammoInMag = 6, reserveAmmo = 24),
-                WeaponDef(WeaponType.TECH_RIFLE, "M-179 רובה טק", 23, 0.14f, 24, 1.40f, 18f, 1, 0.024f, 480, false, owned = false, ammoInMag = 24, reserveAmmo = 96),
-                WeaponDef(WeaponType.MANTIS_BLADES, "להבי Mantis", 64, 0.32f, 999, 0.1f, 2.5f, 1, 0.0f, 380, true, owned = false, ammoInMag = 999, reserveAmmo = 999)
+                WeaponDef(WeaponType.UNITY_M10, "Unity M-10", "רגיל", 28, 0.24f, 12, 1.10f, 18f, 1, 0.014f, 0, false, owned = true, ammoInMag = 12, reserveAmmo = 72),
+                WeaponDef(WeaponType.LEXINGTON_SMG, "Lexington M-10AF", "נפוץ+", 16, 0.095f, 28, 1.30f, 16f, 1, 0.036f, 260, false, owned = false, ammoInMag = 28, reserveAmmo = 140),
+                WeaponDef(WeaponType.SHOTGUN, "Crusher שוטגאן", "נדיר", 20, 0.68f, 6, 1.50f, 11f, 6, 0.082f, 360, false, owned = false, ammoInMag = 6, reserveAmmo = 30),
+                WeaponDef(WeaponType.TECH_RIFLE, "M-179 Achilles טק", "אפי", 30, 0.17f, 24, 1.35f, 22f, 1, 0.018f, 490, false, owned = false, ammoInMag = 24, reserveAmmo = 120),
+                WeaponDef(WeaponType.MALORIAN_3516, "Malorian Arms 3516", "אגדי ★", 58, 0.34f, 8, 1.25f, 20f, 1, 0.010f, 680, false, owned = false, ammoInMag = 8, reserveAmmo = 48),
+                WeaponDef(WeaponType.NEKOMATA_SNIPER, "Nekomata רייל-סנייפר", "אגדי ★", 115, 0.85f, 5, 1.75f, 28f, 1, 0.002f, 760, false, owned = false, ammoInMag = 5, reserveAmmo = 25),
+                WeaponDef(WeaponType.SMART_LMG, "Smart-Link LMG", "אפי", 21, 0.085f, 45, 2.0f, 20f, 1, 0.042f, 620, false, owned = false, ammoInMag = 45, reserveAmmo = 180),
+                WeaponDef(WeaponType.MANTIS_BLADES, "להבי Mantis תרמיים", "אגדי ★", 72, 0.28f, 999, 0.1f, 2.8f, 1, 0.0f, 420, true, owned = false, ammoInMag = 999, reserveAmmo = 999)
             )
         )
 
@@ -1402,15 +166,15 @@ class GameEngine(private val appContext: Context) {
             listOf(
                 CyberwareDef("cw_ram", "EX-Disk RAM", CyberwareSlot.FRONTAL_CORTEX, 2, 6, 220, 1, "+4 RAM מקסימלי", bonusRam = 4),
                 CyberwareDef("cw_sandy2", "Sandevistan Mk.2", CyberwareSlot.OPERATING_SYSTEM, 3, 10, 350, 1, "טעינת Sandevistan מהירה ב-35%", sandyCdMult = 0.65f, owned = true, equipped = true),
-                CyberwareDef("cw_arms", "Gorilla / Mantis Link", CyberwareSlot.ARMS, 2, 7, 260, 1, "+15% סיכוי פגיעה קריטית", critBonus = 0.15f),
-                CyberwareDef("cw_skel", "שלד טיטניום", CyberwareSlot.SKELETON, 2, 8, 240, 1, "+45 HP מקסימלי ו-+10 שריון", bonusHp = 45, bonusArmor = 10),
-                CyberwareDef("cw_nerv", "Kerenzikov רפלקס", CyberwareSlot.NERVOUS_SYSTEM, 2, 5, 210, 1, "+20% מהירות תנועה", speedBonus = 0.20f),
-                CyberwareDef("cw_camo", "Optical Camo", CyberwareSlot.INTEGUMENTARY, 3, 8, 300, 1, "הסוואה אופטית (שריון +12)", bonusArmor = 12, unlocksCamo = true),
+                CyberwareDef("cw_arms", "Gorilla / Mantis Link", CyberwareSlot.ARMS, 2, 7, 260, 1, "+16% סיכוי פגיעה קריטית", critBonus = 0.16f),
+                CyberwareDef("cw_skel", "שלד טיטניום", CyberwareSlot.SKELETON, 2, 8, 240, 1, "+50 HP מקסימלי ו-+12 שריון", bonusHp = 50, bonusArmor = 12),
+                CyberwareDef("cw_nerv", "Kerenzikov רפלקס", CyberwareSlot.NERVOUS_SYSTEM, 2, 5, 210, 1, "+22% מהירות תנועה", speedBonus = 0.22f),
+                CyberwareDef("cw_camo", "Optical Camo", CyberwareSlot.INTEGUMENTARY, 3, 8, 300, 1, "הסוואה אופטית (שריון +14)", bonusArmor = 14, unlocksCamo = true),
                 CyberwareDef("cw_bio", "Biomonitor", CyberwareSlot.CIRCULATORY, 2, 6, 230, 1, "ריפוי אוטומטי כש-HP נמוך מ-30%", autoHeal = true),
-                CyberwareDef("cw_legs", "גידים מחוזקים", CyberwareSlot.LEGS, 2, 5, 190, 1, "+15% מהירות ו-Dash מהיר", speedBonus = 0.15f),
-                CyberwareDef("cw_hands", "Smart Link", CyberwareSlot.HANDS, 2, 4, 180, 1, "+12% פגיעה קריטית", critBonus = 0.12f),
-                CyberwareDef("cw_eyes", "Kiroshi Optics Mk.3", CyberwareSlot.EYES, 3, 5, 220, 1, "+15% קריטי וסורק משופר", critBonus = 0.15f),
-                CyberwareDef("cw_face", "Faceplate (איפוס מבוקשות)", CyberwareSlot.FACEPLATE, 4, 7, 340, 2, "מאפס כוכבי מבוקשות NCPD מיד!", unlocksFaceplate = true)
+                CyberwareDef("cw_legs", "גידים מחוזקים", CyberwareSlot.LEGS, 2, 5, 190, 1, "+18% מהירות ו-Dash מהיר", speedBonus = 0.18f),
+                CyberwareDef("cw_hands", "Smart Link", CyberwareSlot.HANDS, 2, 4, 180, 1, "+14% פגיעה קריטית", critBonus = 0.14f),
+                CyberwareDef("cw_eyes", "Kiroshi Optics Mk.3", CyberwareSlot.EYES, 3, 5, 220, 1, "+16% קריטי וסורק משופר", critBonus = 0.16f),
+                CyberwareDef("cw_face", "Faceplate (איפוס מבוקשות)", CyberwareSlot.FACEPLATE, 4, 7, 340, 2, "מאפס 5 כוכבי מבוקשות NCPD מיד!", unlocksFaceplate = true)
             )
         )
 
@@ -1418,16 +182,16 @@ class GameEngine(private val appContext: Context) {
         gangs.addAll(
             listOf(
                 GangState(GangId.STREET_PUNKS, -15),
-                GangState(GangId.CHROME_BRUISERS, 0),
+                GangState(GangId.CHROME_BRUISERS, -5),
                 GangState(GangId.NET_SYNDICATE, 25),
                 GangState(GangId.NCPD_CORP, 0)
             )
         )
     }
 
-    fun resetTestRoom() {
-        playerX = 8.0f
-        playerY = 13.0f
+    fun resetCitySession() {
+        playerX = 39.5f
+        playerY = 41.5f
         playerAngle = -PI.toFloat() / 2f
         playerDead = false
         inVehicle = false
@@ -1435,12 +199,15 @@ class GameEngine(private val appContext: Context) {
         nitroTimer = 0f
         fireHeld = false
         reloadTimer = 0f
-        spawnGraceTimer = 1.6f
+        spawnGraceTimer = 2.0f
         hp = computedMaxHp()
         ram = computedMaxRam()
+        vehicleHp = computedVehicleMaxHp()
         sandyCharge = 1f
         sandyActive = false
         audio.sandevistanActive = false
+        audio.policeChaseActive = false
+        audio.engineSpeedNorm = 0f
         wantedHeat = 0f
         wantedStars = 0
         wantedPhase = WantedPhase.CLEAN
@@ -1448,41 +215,93 @@ class GameEngine(private val appContext: Context) {
         for (w in weapons) {
             if (w.owned && !w.isMelee) {
                 w.ammoInMag = w.magSize
-                if (w.reserveAmmo < w.magSize * 3) w.reserveAmmo = w.magSize * 4
+                if (w.reserveAmmo < w.magSize * 3) w.reserveAmmo = w.magSize * 5
             }
         }
-        if (medkits < 2) medkits = 2
+        if (medkits < 3) medkits = 3
 
         entities.clear()
+        aiVehicles.clear()
         pickups.clear()
         sparks.clear()
         stations.clear()
 
-        stations.add(Station(StationType.RIPPERDOC, 6.5f, 1.8f))
-        stations.add(Station(StationType.TERMINAL, 12.8f, 2.0f))
-        stations.add(Station(StationType.SHOP, 2.2f, 2.2f))
-        stations.add(Station(StationType.VEHICLE, 12.4f, 10.6f, facingAngle = -PI.toFloat() * 0.72f))
+        // Place City-Wide Stations across all 4 Districts!
+        // Downtown Corp Plaza
+        stations.add(Station(StationType.RIPPERDOC, 34.4f, 35.5f, DistrictId.NEON_DOWNTOWN))
+        stations.add(Station(StationType.SHOP, 45.2f, 35.5f, DistrictId.NEON_DOWNTOWN))
+        stations.add(Station(StationType.GARAGE, 45.2f, 43.2f, DistrictId.NEON_DOWNTOWN))
+        stations.add(Station(StationType.TERMINAL, 34.6f, 43.5f, DistrictId.NEON_DOWNTOWN))
+        // Player's parked cyber car right beside them on the boulevard!
+        stations.add(Station(StationType.VEHICLE, 42.4f, 39.8f, DistrictId.NEON_DOWNTOWN, facingAngle = -PI.toFloat() / 2f))
 
-        spawnEntity(EnemyRole.RANGED_PUNK, GangId.STREET_PUNKS, 8.0f, 5.5f).apply {
-            fireCooldown = 1.8f
-        }
-        spawnEntity(EnemyRole.CIVILIAN, GangId.NCPD_CORP, 2.6f, 8.5f)
+        // Watson District
+        stations.add(Station(StationType.RIPPERDOC, 20.2f, 18.4f, DistrictId.WATSON_ALLEYS))
+        stations.add(Station(StationType.TERMINAL, 19.6f, 25.2f, DistrictId.WATSON_ALLEYS))
+
+        // Net Harbor District
+        stations.add(Station(StationType.SHOP, 54.4f, 18.4f, DistrictId.NET_HARBOR))
+        stations.add(Station(StationType.TERMINAL, 58.6f, 24.4f, DistrictId.NET_HARBOR))
+
+        // Chrome Industrial District
+        stations.add(Station(StationType.SHOP, 20.2f, 54.4f, DistrictId.CHROME_INDUSTRIAL))
+        stations.add(Station(StationType.GARAGE, 24.5f, 59.0f, DistrictId.CHROME_INDUSTRIAL))
+        stations.add(Station(StationType.TERMINAL, 24.8f, 54.2f, DistrictId.CHROME_INDUSTRIAL))
+
+        // Spawn initial live traffic cars cruising on surrounding boulevards!
+        spawnInitialTraffic()
+
+        // Spawn opening Gig right up the central boulevard
+        spawnEntity(EnemyRole.RANGED_PUNK, GangId.STREET_PUNKS, 38.8f, 32.0f, isGigTarget = true)
+        spawnEntity(EnemyRole.MELEE_RUSHER, GangId.STREET_PUNKS, 40.8f, 31.2f, isGigTarget = true)
+        spawnEntity(EnemyRole.CIVILIAN, GangId.NCPD_CORP, 35.5f, 39.0f)
 
         activeGig = GigState(
             id = 1,
-            title = "משימת ניסיון: חיסול יעד",
-            desc = "חסל את אויב הכנופיה מולך ואסוף את השלל",
-            type = GigType.KILL_BOSS,
-            targetX = 8.0f,
-            targetY = 5.5f,
-            rewardCredits = 220,
-            rewardSc = 35,
+            title = "Gig: פשיטה בשדרת הניאון",
+            desc = "חסל 2 חברי כנופיה מצפון לכיכר הניאון",
+            type = GigType.CLEAR_SQUAD,
+            targetX = 39.5f,
+            targetY = 31.5f,
+            rewardCredits = 300,
+            rewardSc = 45,
             progress = 0,
-            goal = 1
+            goal = 2
         )
-        showToast("חדר ניסיון מוכן • אויב לפניך ורכב ${activeVehicleModel.titleHe} מימין!", 0xFF00E5FF.toInt())
+        showToast("עיר CyberCity פתוחה (4 רבעים) • הרכב שלך חונה מימין!", 0xFF00E5FF.toInt())
         snapshotRevision++
     }
+
+    private fun spawnInitialTraffic() {
+        val starts = listOf(
+            Triple(39.5f, 22.5f, 0f),
+            Triple(22.5f, 39.5f, PI.toFloat() / 2f),
+            Triple(56.5f, 39.5f, -PI.toFloat() / 2f),
+            Triple(39.5f, 56.5f, PI.toFloat()),
+            Triple(22.5f, 22.5f, 0f),
+            Triple(56.5f, 22.5f, PI.toFloat() / 2f)
+        )
+        val trafficModels = listOf(VehicleModel.QUADRA_VTECH, VehicleModel.RAYFIELD_CALIBURN, VehicleModel.YAIBA_KUSANAGI)
+        for ((x, y, ang) in starts) {
+            val m = trafficModels[Random.nextInt(trafficModels.size)]
+            aiVehicles.add(
+                AiVehicle(
+                    id = nextId++,
+                    x = x,
+                    y = y,
+                    angle = ang,
+                    speed = 4.6f + Random.nextFloat() * 2.0f,
+                    model = m,
+                    role = AiCarRole.TRAFFIC,
+                    hp = m.maxHp,
+                    maxHp = m.maxHp,
+                    targetAngle = ang
+                )
+            )
+        }
+    }
+
+    // ==================== COMPUTED STATS ====================
 
     fun computedMaxHp(): Int =
         baseMaxHp + hpUpgradeLevel * 25 + cyberware.filter { it.equipped }.sumOf { it.bonusHp }
@@ -1498,6 +317,9 @@ class GameEngine(private val appContext: Context) {
 
     fun computedCritChance(): Float =
         0.10f + cyberware.filter { it.equipped }.map { it.critBonus }.sum()
+
+    fun computedVehicleMaxHp(): Int =
+        activeVehicleModel.maxHp + vehicleArmorLevel * 75
 
     fun computedSandyRechargeRate(): Float {
         val cwMult = cyberware.filter { it.equipped }.fold(1f) { acc, c -> acc * c.sandyCdMult }
@@ -1519,20 +341,23 @@ class GameEngine(private val appContext: Context) {
     fun showToast(msg: String, accent: Int = 0xFF00E5FF.toInt()) {
         toastText = msg
         toastAccent = accent
-        toastTimer = 3.2f
+        toastTimer = 3.4f
         snapshotRevision++
     }
 
+    // ==================== SPAWNING, REAL POLICE CHASES & GIGS ====================
+
     private data class Quad(val a: Int, val b: Float, val c: Int, val d: Float)
 
-    fun spawnEntity(role: EnemyRole, gang: GangId, x: Float, y: Float): Entity {
+    fun spawnEntity(role: EnemyRole, gang: GangId, x: Float, y: Float, isGigTarget: Boolean = false): Entity {
         val (maxHp, spd, dmg, range) = when (role) {
-            EnemyRole.RANGED_PUNK -> Quad(95, 1.85f, 8, 9.5f)
-            EnemyRole.MELEE_RUSHER -> Quad(85, 3.25f, 14, 1.55f)
-            EnemyRole.GANG_BOSS -> Quad(220, 2.0f, 13, 10.5f)
-            EnemyRole.NCPD_OFFICER -> Quad(105, 2.15f, 9, 9.5f)
-            EnemyRole.MAXTAC_ELITE -> Quad(240, 2.85f, 14, 10.5f)
-            EnemyRole.CIVILIAN -> Quad(40, 1.05f, 0, 0f)
+            EnemyRole.RANGED_PUNK -> Quad(95, 2.0f, 8, 10.5f)
+            EnemyRole.MELEE_RUSHER -> Quad(88, 3.55f, 14, 1.6f)
+            EnemyRole.GANG_BOSS -> Quad(240, 2.2f, 14, 11.5f)
+            EnemyRole.CYBERPSYCHO -> Quad(340, 3.85f, 20, 2.2f)
+            EnemyRole.NCPD_OFFICER -> Quad(110, 2.35f, 9, 10.5f)
+            EnemyRole.MAXTAC_ELITE -> Quad(260, 3.1f, 15, 11.5f)
+            EnemyRole.CIVILIAN -> Quad(40, 1.15f, 0, 0f)
         }
         val e = Entity(
             id = nextId++,
@@ -1545,71 +370,146 @@ class GameEngine(private val appContext: Context) {
             speed = spd,
             attackDamage = dmg,
             attackRange = range,
-            fireCooldown = Random.nextFloat() * 0.7f + 0.9f
+            fireCooldown = Random.nextFloat() * 0.7f + 0.9f,
+            isGigTarget = isGigTarget
         )
         entities.add(e)
         return e
     }
 
-    fun spawnTestEnemyWave() {
-        val spots = listOf(5.5f to 4.5f, 10.5f to 4.5f, 8.0f to 3.2f, 3.2f to 6.5f)
-        val p = spots[Random.nextInt(spots.size)]
-        val role = if (Random.nextBoolean()) EnemyRole.RANGED_PUNK else EnemyRole.MELEE_RUSHER
-        val gang = if (role == EnemyRole.MELEE_RUSHER) GangId.CHROME_BRUISERS else GangId.STREET_PUNKS
-        spawnEntity(role, gang, p.first, p.second)
-        showToast("זומן אויב חדש: ${role.labelHe}", 0xFFFF2A85.toInt())
+    private fun findRoadSpawnNearPlayer(minDist: Float, maxDist: Float): Pair<Float, Float>? {
+        for (attempt in 0 until 24) {
+            val rcX = city.roadCenters[Random.nextInt(city.roadCenters.size)]
+            val rcY = city.roadCenters[Random.nextInt(city.roadCenters.size)]
+            val horizontal = Random.nextBoolean()
+            val sx = if (horizontal) Random.nextInt(6, mapW - 6).toFloat() + 0.5f else rcX + 0.5f
+            val sy = if (horizontal) rcY + 0.5f else Random.nextInt(6, mapH - 6).toFloat() + 0.5f
+            val d = hypot(sx - playerX, sy - playerY)
+            if (d in minDist..maxDist && !isWall(sx, sy, 0.6f)) {
+                return sx to sy
+            }
+        }
+        return null
+    }
+
+    fun triggerInstantCarChase() {
+        addWantedHeat(52f) // Immediately jump to 3 stars if below!
+        spawnPursuitCar(if (wantedStars >= 4) AiCarRole.MAXTAC_CHASE else AiCarRole.NCPD_CHASE)
+        showToast("🚨 מרדף משטרתי פעיל! ניידות NCPD סוגרות עליך!", 0xFFFF1744.toInt())
+    }
+
+    private fun spawnPursuitCar(role: AiCarRole): AiVehicle? {
+        val spot = findRoadSpawnNearPlayer(13f, 25f) ?: return null
+        val model = when (role) {
+            AiCarRole.MAXTAC_CHASE -> VehicleModel.MAXTAC_ARMORED
+            AiCarRole.GANG_CONVOY -> VehicleModel.RAYFIELD_CALIBURN
+            else -> VehicleModel.NCPD_INTERCEPTOR
+        }
+        val ang = atan2(playerY - spot.second, playerX - spot.first)
+        val car = AiVehicle(
+            id = nextId++,
+            x = spot.first,
+            y = spot.second,
+            angle = ang,
+            speed = 7.5f,
+            model = model,
+            role = role,
+            hp = model.maxHp,
+            maxHp = model.maxHp,
+            targetAngle = ang
+        )
+        aiVehicles.add(car)
+        return car
     }
 
     fun startNextGig() {
         gigCycle++
-        val term = stations.first { it.type == StationType.TERMINAL }
-        activeGig = when (gigCycle % 3) {
+        val terms = stations.filter { it.type == StationType.TERMINAL }
+        activeGig = when (gigCycle % 5) {
             0 -> {
-                spawnEntity(EnemyRole.GANG_BOSS, GangId.CHROME_BRUISERS, 8.0f, 4.2f)
-                spawnEntity(EnemyRole.MELEE_RUSHER, GangId.CHROME_BRUISERS, 6.2f, 5.2f)
+                // High-Speed Car Chase Convoy!
+                val convoy = spawnPursuitCar(AiCarRole.GANG_CONVOY)
+                val cx = convoy?.x ?: 22.5f
+                val cy = convoy?.y ?: 22.5f
                 GigState(
                     id = gigCycle,
-                    title = "Gig: חיסול מנהיג כנופיה",
-                    desc = "חסל את מנהיג מכתשי הכרום (מסומן בירוק במפה)",
-                    type = GigType.KILL_BOSS,
-                    targetX = 8.0f,
-                    targetY = 4.2f,
-                    rewardCredits = 360,
-                    rewardSc = 55,
+                    title = "Gig מרדף: השמדת שיירת כנופיה",
+                    desc = "רדוף אחרי רכב השיירה בכבישים והשמד אותו (ירי/ניגוח/HACK)",
+                    type = GigType.CAR_CHASE_CONVOY,
+                    targetX = cx,
+                    targetY = cy,
+                    rewardCredits = 480,
+                    rewardSc = 70,
                     goal = 1
                 )
             }
             1 -> {
+                val spot = findRoadSpawnNearPlayer(12f, 24f) ?: (22.5f to 22.5f)
+                val dist = city.districtAt(spot.first, spot.second)
+                spawnEntity(EnemyRole.GANG_BOSS, dist.gang, spot.first, spot.second, isGigTarget = true)
+                spawnEntity(EnemyRole.MELEE_RUSHER, dist.gang, spot.first + 1.2f, spot.second)
+                GigState(
+                    id = gigCycle,
+                    title = "Gig: חיסול מנהיג ב${dist.titleHe.substringBefore(" ")}",
+                    desc = "עקוב אחרי הסמן הירוק וחסל את מנהיג הכנופיה",
+                    type = GigType.KILL_BOSS,
+                    targetX = spot.first,
+                    targetY = spot.second,
+                    rewardCredits = 400,
+                    rewardSc = 60,
+                    goal = 1
+                )
+            }
+            2 -> {
+                val term = terms[Random.nextInt(terms.size)]
                 term.cooldown = 0f
                 GigState(
                     id = gigCycle,
                     title = "Gig: פריצה לטרמינל אבטחה",
-                    desc = "התקרב לטרמינל (פינה צפון-מזרח) ופרוץ עם 3 RAM",
+                    desc = "סע אל הטרמינל ב${term.district.titleHe.substringBefore(" ")} ופרוץ (3 RAM)",
                     type = GigType.HACK_TERMINAL,
                     targetX = term.x,
                     targetY = term.y,
-                    rewardCredits = 280,
-                    rewardSc = 45,
+                    rewardCredits = 320,
+                    rewardSc = 50,
+                    goal = 1
+                )
+            }
+            3 -> {
+                val spot = findRoadSpawnNearPlayer(13f, 24f) ?: (56.5f to 22.5f)
+                spawnEntity(EnemyRole.CYBERPSYCHO, GangId.CHROME_BRUISERS, spot.first, spot.second, isGigTarget = true)
+                GigState(
+                    id = gigCycle,
+                    title = "Gig עלית: ציד סייבר-פסיכו",
+                    desc = "השתלט על הסייבר-פסיכו הקטלני בעיר (תגמול ענק!)",
+                    type = GigType.CYBERPSYCHO_HUNT,
+                    targetX = spot.first,
+                    targetY = spot.second,
+                    rewardCredits = 550,
+                    rewardSc = 85,
                     goal = 1
                 )
             }
             else -> {
-                spawnEntity(EnemyRole.RANGED_PUNK, GangId.NET_SYNDICATE, 5.5f, 4.2f)
-                spawnEntity(EnemyRole.MELEE_RUSHER, GangId.STREET_PUNKS, 10.5f, 4.8f)
+                val spot = findRoadSpawnNearPlayer(11f, 22f) ?: (39.5f to 22.5f)
+                val dist = city.districtAt(spot.first, spot.second)
+                spawnEntity(EnemyRole.RANGED_PUNK, dist.gang, spot.first, spot.second, isGigTarget = true)
+                spawnEntity(EnemyRole.MELEE_RUSHER, dist.gang, spot.first + 1.3f, spot.second + 0.5f, isGigTarget = true)
+                spawnEntity(EnemyRole.RANGED_PUNK, dist.gang, spot.first - 1.3f, spot.second - 0.5f, isGigTarget = true)
                 GigState(
                     id = gigCycle,
                     title = "Gig: ניקוי חוליית רחוב",
-                    desc = "חסל 2 אויבים עוינים בזירת הניסיון",
+                    desc = "חסל 3 לוחמי כנופיה בנקודת המשימה",
                     type = GigType.CLEAR_SQUAD,
-                    targetX = 8.0f,
-                    targetY = 4.5f,
-                    rewardCredits = 310,
-                    rewardSc = 50,
-                    goal = 2
+                    targetX = spot.first,
+                    targetY = spot.second,
+                    rewardCredits = 360,
+                    rewardSc = 55,
+                    goal = 3
                 )
             }
         }
-        showToast("משימה חדשה: ${activeGig.title}", 0xFF00FF9C.toInt())
+        showToast("משימה חדשה בעיר: ${activeGig.title}", 0xFF00FF9C.toInt())
     }
 
     private fun completeActiveGig() {
@@ -1632,6 +532,8 @@ class GameEngine(private val appContext: Context) {
         }
     }
 
+    // ==================== PLAYER ACTIONS ====================
+
     fun rotatePlayer(deltaRad: Float) {
         playerAngle += deltaRad
     }
@@ -1653,8 +555,12 @@ class GameEngine(private val appContext: Context) {
         audio.play(
             when (w.type) {
                 WeaponType.UNITY_M10 -> SfxType.PISTOL
+                WeaponType.LEXINGTON_SMG -> SfxType.SMG
                 WeaponType.SHOTGUN -> SfxType.SHOTGUN
                 WeaponType.TECH_RIFLE -> SfxType.TECH_RIFLE
+                WeaponType.MALORIAN_3516 -> SfxType.CANNON
+                WeaponType.NEKOMATA_SNIPER -> SfxType.SNIPER
+                WeaponType.SMART_LMG -> SfxType.LMG
                 WeaponType.MANTIS_BLADES -> SfxType.MELEE
             }
         )
@@ -1668,6 +574,7 @@ class GameEngine(private val appContext: Context) {
 
             val wallHit = castHitRay(playerX, playerY, rdx, rdy, w.range)
             var bestEnemy: Entity? = null
+            var bestCar: AiVehicle? = null
             var bestDist = wallHit.dist
 
             for (e in entities) {
@@ -1675,21 +582,43 @@ class GameEngine(private val appContext: Context) {
                 val ex = e.x - playerX
                 val ey = e.y - playerY
                 val proj = ex * rdx + ey * rdy
-                if (proj <= 0.1f || proj >= bestDist) continue
+                if (proj <= 0.12f || proj >= bestDist) continue
                 val perp = abs(ex * (-rdy) + ey * rdx)
-                val hitRadius = if (w.isMelee) 0.80f else 0.52f
+                val hitRadius = if (w.isMelee) 0.85f else 0.56f
                 if (perp < hitRadius) {
                     bestDist = proj
                     bestEnemy = e
+                    bestCar = null
+                }
+            }
+
+            // Also allow shooting live traffic / chasing police & convoy cars!
+            for (c in aiVehicles) {
+                if (!c.alive) continue
+                val cx = c.x - playerX
+                val cy = c.y - playerY
+                val proj = cx * rdx + cy * rdy
+                if (proj <= 0.2f || proj >= bestDist) continue
+                val perp = abs(cx * (-rdy) + cy * rdx)
+                if (perp < 0.95f) {
+                    bestDist = proj
+                    bestCar = c
+                    bestEnemy = null
                 }
             }
 
             if (bestEnemy != null) {
                 anyHit = true
                 val crit = Random.nextFloat() < computedCritChance()
-                val dmg = if (crit) (w.damage * 1.6f).roundToInt() else w.damage
+                val dmg = if (crit) (w.damage * 1.65f).roundToInt() else w.damage
                 damageEntity(bestEnemy, dmg, crit)
                 spawnSparks(bestEnemy.x, bestEnemy.y, 0.52f, if (crit) 0xFFFFD600.toInt() else 0xFFFF3D00.toInt(), 9)
+            } else if (bestCar != null) {
+                anyHit = true
+                val crit = Random.nextFloat() < computedCritChance()
+                val dmg = if (crit) (w.damage * 1.5f).roundToInt() else w.damage
+                damageAiVehicle(bestCar, dmg)
+                spawnSparks(bestCar.x, bestCar.y, 0.45f, 0xFFFFB300.toInt(), 10)
             } else if (!w.isMelee && wallHit.hitWall) {
                 spawnSparks(wallHit.hx, wallHit.hy, 0.5f, 0xFF00E5FF.toInt(), 6)
             }
@@ -1718,7 +647,7 @@ class GameEngine(private val appContext: Context) {
     fun switchWeapon() {
         val ownedIndices = weapons.indices.filter { weapons[it].owned }
         if (ownedIndices.size <= 1) {
-            showToast("קנה נשקים נוספים בחנות!", 0xFFFF9800.toInt())
+            showToast("קנה נשקים נוספים בשוק השחור (יש 8 נשקים)!", 0xFFFF9800.toInt())
             return
         }
         val pos = ownedIndices.indexOf(weaponIndex)
@@ -1731,11 +660,11 @@ class GameEngine(private val appContext: Context) {
     fun triggerDash() {
         if (playerDead || dashCooldown > 0f) return
         if (inVehicle) {
-            nitroTimer = 1.2f
-            dashCooldown = 3.2f
-            vehicleSpeed = max(vehicleSpeed, activeVehicleModel.maxSpeed * 1.25f)
+            nitroTimer = 1.4f
+            dashCooldown = 3.0f
+            vehicleSpeed = max(vehicleSpeed, activeVehicleModel.maxSpeed * 1.32f)
             audio.play(SfxType.NITRO)
-            showToast("NITRO BOOST הופעל!", 0xFF00E5FF.toInt())
+            showToast("🔥 NITRO BOOST! מהירות שיא!", 0xFF00E5FF.toInt())
             return
         }
         val fwd = if (abs(moveForwardInput) > 0.1f || abs(moveStrafeInput) > 0.1f) moveForwardInput else 1f
@@ -1743,10 +672,10 @@ class GameEngine(private val appContext: Context) {
         val dx = cos(playerAngle) * fwd - sin(playerAngle) * str
         val dy = sin(playerAngle) * fwd + cos(playerAngle) * str
         val len = hypot(dx, dy).coerceAtLeast(0.001f)
-        dashVx = (dx / len) * 11.5f
-        dashVy = (dy / len) * 11.5f
-        dashTimer = 0.18f
-        dashCooldown = if (cyberware.any { it.equipped && it.slot == CyberwareSlot.LEGS }) 1.15f else 1.75f
+        dashVx = (dx / len) * 12.2f
+        dashVy = (dy / len) * 12.2f
+        dashTimer = 0.19f
+        dashCooldown = if (cyberware.any { it.equipped && it.slot == CyberwareSlot.LEGS }) 1.1f else 1.7f
         audio.play(SfxType.DASH)
         snapshotRevision++
     }
@@ -1776,16 +705,17 @@ class GameEngine(private val appContext: Context) {
             wantedPhase = WantedPhase.CLEAN
             faceplateCooldown = 25f
             entities.removeAll { it.role == EnemyRole.NCPD_OFFICER || it.role == EnemyRole.MAXTAC_ELITE }
+            aiVehicles.removeAll { it.role == AiCarRole.NCPD_CHASE || it.role == AiCarRole.MAXTAC_CHASE }
             audio.play(SfxType.HACK)
-            showToast("Faceplate: זהות הוחלפה! כוכבי מבוקשות אופסו", 0xFF00E5FF.toInt())
+            showToast("Faceplate: זהות הוחלפה! כל כוחות NCPD בוטלו", 0xFF00E5FF.toInt())
             return
         }
         if (hasOpticalCamo() && camoCooldown <= 0f) {
             camoActive = true
-            camoTimer = 6.0f
+            camoTimer = 6.5f
             camoCooldown = 14.0f
             audio.play(SfxType.HACK)
-            showToast("Optical Camo פעיל (6 שניות הסוואה)", 0xFF00E5FF.toInt())
+            showToast("Optical Camo פעיל (הסוואה ל-6.5 שנ')", 0xFF00E5FF.toInt())
         } else {
             showToast("התקן Optical Camo או Faceplate אצל ה-Ripperdoc", 0xFFFF9800.toInt())
         }
@@ -1803,7 +733,7 @@ class GameEngine(private val appContext: Context) {
             return
         }
         medkits--
-        hp = min(maxH, hp + (maxH * 0.50f).roundToInt())
+        hp = min(maxH, hp + (maxH * 0.52f).roundToInt())
         audio.play(SfxType.PICKUP)
         showToast("ריפוי הופעל! HP: $hp/$maxH", 0xFF00FF9C.toInt())
     }
@@ -1816,10 +746,10 @@ class GameEngine(private val appContext: Context) {
         }
 
         if (type == QuickhackType.TERMINAL_BREACH) {
-            val term = stations.first { it.type == StationType.TERMINAL }
-            val dist = hypot(term.x - playerX, term.y - playerY)
-            if (dist > 3.8f) {
-                showToast("התקרב לטרמינל האבטחה כדי לפרוץ!", 0xFFFFC107.toInt())
+            val term = stations.filter { it.type == StationType.TERMINAL }
+                .minByOrNull { hypot(it.x - playerX, it.y - playerY) }
+            if (term == null || hypot(term.x - playerX, term.y - playerY) > 4.2f) {
+                showToast("התקרב לטרמינל אבטחה כדי לפרוץ!", 0xFFFFC107.toInt())
                 return
             }
             if (term.cooldown > 0f) {
@@ -1827,17 +757,35 @@ class GameEngine(private val appContext: Context) {
                 return
             }
             ram -= type.ramCost
-            term.cooldown = 10f
-            credits += 150
-            addStreetCredXp(25)
+            term.cooldown = 12f
+            credits += 180
+            addStreetCredXp(28)
             audio.play(SfxType.HACK)
-            spawnSparks(term.x, term.y, 0.55f, 0xFF00FF9C.toInt(), 12)
-            showToast("פריצה הצליחה! +150 €$  +25 SC", 0xFF00FF9C.toInt())
+            spawnSparks(term.x, term.y, 0.55f, 0xFF00FF9C.toInt(), 14)
+            showToast("פריצת טרמינל הצליחה! +180 €$  +28 SC", 0xFF00FF9C.toInt())
             if (activeGig.type == GigType.HACK_TERMINAL && !activeGig.completed) {
                 activeGig.progress = activeGig.goal
                 completeActiveGig()
             }
             saveProgress()
+            return
+        }
+
+        if (type == QuickhackType.VEHICLE_BRAKE) {
+            val targetCar = aiVehicles.filter { it.alive && it.role != AiCarRole.TRAFFIC }
+                .minByOrNull { hypot(it.x - playerX, it.y - playerY) }
+                ?: aiVehicles.filter { it.alive }.minByOrNull { hypot(it.x - playerX, it.y - playerY) }
+            if (targetCar == null || hypot(targetCar.x - playerX, targetCar.y - playerY) > 20f) {
+                showToast("אין רכב אויב בטווח פריצה (20מ')", 0xFFFFC107.toInt())
+                return
+            }
+            ram -= type.ramCost
+            targetCar.hackStunTimer = 5.0f
+            targetCar.speed = 0f
+            damageAiVehicle(targetCar, 90)
+            audio.play(SfxType.HACK)
+            spawnSparks(targetCar.x, targetCar.y, 0.5f, 0xFF00E5FF.toInt(), 16)
+            showToast("Vehicle Hack: בלמי ${targetCar.model.titleHe} ננעלו ל-5 שנ'!", 0xFF00E5FF.toInt())
             return
         }
 
@@ -1852,22 +800,71 @@ class GameEngine(private val appContext: Context) {
         when (type) {
             QuickhackType.SHORT_CIRCUIT -> {
                 target.stunTimer = 2.6f
-                damageEntity(target, 48, true)
+                damageEntity(target, 56, true)
                 spawnSparks(target.x, target.y, 0.55f, 0xFF00E5FF.toInt(), 12)
                 showToast("קצר חשמלי על ${target.role.labelHe}!", 0xFF00E5FF.toInt())
             }
             QuickhackType.OVERHEAT -> {
-                target.burnTimer = 4.5f
+                target.burnTimer = 4.8f
                 spawnSparks(target.x, target.y, 0.55f, 0xFFFF6D00.toInt(), 10)
                 showToast("התחממות יתר הופעלה!", 0xFFFF6D00.toInt())
             }
             QuickhackType.REBOOT_OPTICS -> {
-                target.blindTimer = 4.5f
+                target.blindTimer = 4.8f
                 spawnSparks(target.x, target.y, 0.65f, 0xFFD500F9.toInt(), 10)
-                showToast("אופטיקה אותחלה — האויב עיוור ל-4.5 שנ'!", 0xFFD500F9.toInt())
+                showToast("אופטיקה אותחלה — האויב עיוור!", 0xFFD500F9.toInt())
             }
             else -> {}
         }
+    }
+
+    fun summonPersonalVehicleNearPlayer() {
+        if (playerDead) return
+        val car = stations.firstOrNull { it.type == StationType.VEHICLE } ?: return
+        if (inVehicle) {
+            vehicleHp = computedVehicleMaxHp()
+            showToast("הרכב תוקן למצב 100%!", 0xFF00FF9C.toInt())
+            return
+        }
+        val fx = playerX + cos(playerAngle) * 2.5f
+        val fy = playerY + sin(playerAngle) * 2.5f
+        if (!isWall(fx, fy, 0.55f)) {
+            car.x = fx
+            car.y = fy
+        } else {
+            car.x = playerX
+            car.y = playerY
+        }
+        car.facingAngle = playerAngle
+        vehicleHp = computedVehicleMaxHp()
+        audio.play(SfxType.CAR_REV)
+        showToast("זומן ${activeVehicleModel.titleHe} ממש לידך!", 0xFF00E5FF.toInt())
+    }
+
+    fun hijackNearestAiCar(): Boolean {
+        if (playerDead || inVehicle) return false
+        val near = aiVehicles.filter { it.alive }
+            .minByOrNull { hypot(it.x - playerX, it.y - playerY) } ?: return false
+        if (hypot(near.x - playerX, near.y - playerY) > 3.6f) return false
+
+        activeVehicleModel = near.model
+        vehicleHp = max(120, near.hp)
+        inVehicle = true
+        playerX = near.x
+        playerY = near.y
+        playerAngle = near.angle
+        vehicleSpeed = 1.5f
+        val parked = stations.firstOrNull { it.type == StationType.VEHICLE }
+        if (parked != null) {
+            parked.x = playerX
+            parked.y = playerY
+            parked.facingAngle = playerAngle
+        }
+        aiVehicles.remove(near)
+        audio.play(SfxType.CAR_REV)
+        addWantedHeat(if (near.model.isPolice) 30f else 15f)
+        showToast("חטפת ${near.model.titleHe}! ברח מ-NCPD!", 0xFFFFD600.toInt())
+        return true
     }
 
     fun toggleVehicle(): Boolean {
@@ -1880,6 +877,7 @@ class GameEngine(private val appContext: Context) {
             car.facingAngle = playerAngle
             vehicleSpeed = 0f
             nitroTimer = 0f
+            audio.engineSpeedNorm = 0f
             val offsets = listOf(
                 -sin(playerAngle) to cos(playerAngle),
                 sin(playerAngle) to -cos(playerAngle),
@@ -1888,9 +886,9 @@ class GameEngine(private val appContext: Context) {
                 1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f
             )
             for ((ox, oy) in offsets) {
-                val sx = playerX + ox * 1.15f
-                val sy = playerY + oy * 1.15f
-                if (!isWall(sx, sy, 0.32f)) {
+                val sx = playerX + ox * 1.25f
+                val sy = playerY + oy * 1.25f
+                if (!isWall(sx, sy, 0.35f)) {
                     playerX = sx
                     playerY = sy
                     break
@@ -1899,25 +897,29 @@ class GameEngine(private val appContext: Context) {
             showToast("יצאת מ-${activeVehicleModel.titleHe}", 0xFF00E5FF.toInt())
             return true
         } else {
-            if (hypot(car.x - playerX, car.y - playerY) <= 3.0f) {
+            if (hypot(car.x - playerX, car.y - playerY) <= 3.3f) {
                 inVehicle = true
                 playerX = car.x
                 playerY = car.y
                 playerAngle = car.facingAngle
                 vehicleSpeed = 0f
+                if (vehicleHp <= 30) vehicleHp = computedVehicleMaxHp()
                 audio.play(SfxType.CAR_REV)
-                showToast("נוהג ב-${activeVehicleModel.titleHe}! DASH = ניטרו", 0xFFFFD600.toInt())
+                showToast("נוהג ב-${activeVehicleModel.titleHe}! DASH = ניטרו • FIRE = ירי", 0xFFFFD600.toInt())
                 return true
             }
+            return hijackNearestAiCar()
         }
-        return false
     }
+
+    // ==================== GARAGE, RIPPERDOC, SHOP & UPGRADES ====================
 
     fun buyOrSelectVehicle(model: VehicleModel) {
         if (ownedVehicles.contains(model)) {
             activeVehicleModel = model
+            vehicleHp = computedVehicleMaxHp()
             audio.play(SfxType.CAR_REV)
-            showToast("רכב פעיל בחנייה: ${model.titleHe}", 0xFF00E5FF.toInt())
+            showToast("רכב פעיל: ${model.titleHe}", 0xFF00E5FF.toInt())
             saveProgress()
             return
         }
@@ -1929,8 +931,56 @@ class GameEngine(private val appContext: Context) {
         credits -= cost
         ownedVehicles.add(model)
         activeVehicleModel = model
+        vehicleHp = computedVehicleMaxHp()
         audio.play(SfxType.CAR_REV)
         showToast("נקנה רכב חדש: ${model.titleHe}! (-$cost €$)", 0xFFFFD600.toInt())
+        saveProgress()
+    }
+
+    fun repairAndUpgradeVehicleArmor(upgradeArmor: Boolean) {
+        if (upgradeArmor) {
+            val cost = ((180 + vehicleArmorLevel * 120) * vendorDiscount()).roundToInt()
+            if (credits < cost) {
+                showToast("חסרים €$ (נדרש $cost €$)", 0xFFFF5252.toInt())
+                return
+            }
+            credits -= cost
+            vehicleArmorLevel++
+            vehicleHp = computedVehicleMaxHp()
+            audio.play(SfxType.INSTALL)
+            showToast("שריון רכב שודרג לרמה $vehicleArmorLevel (HP ${computedVehicleMaxHp()})!", 0xFF00FF9C.toInt())
+            saveProgress()
+        } else {
+            val cost = (80 * vendorDiscount()).roundToInt()
+            if (credits < cost) {
+                showToast("חסרים €$ ($cost €$)", 0xFFFF5252.toInt())
+                return
+            }
+            credits -= cost
+            vehicleHp = computedVehicleMaxHp()
+            audio.play(SfxType.INSTALL)
+            showToast("הרכב תוקן למצב מלא (-$cost €$)", 0xFF00FF9C.toInt())
+            saveProgress()
+        }
+    }
+
+    fun upgradeWeapon(type: WeaponType) {
+        val w = weapons.firstOrNull { it.type == type } ?: return
+        if (!w.owned) return
+        if (w.upgradeLevel >= 5) {
+            showToast("${w.name} כבר בשדרוג מקסימלי (+5)!", 0xFFFFD600.toInt())
+            return
+        }
+        val cost = (w.upgradeCost * vendorDiscount()).roundToInt()
+        if (credits < cost) {
+            showToast("חסרים €$ לשדרוג (נדרש $cost €$)", 0xFFFF5252.toInt())
+            return
+        }
+        credits -= cost
+        w.upgradeLevel++
+        if (!w.isMelee) w.ammoInMag = w.magSize
+        audio.play(SfxType.INSTALL)
+        showToast("${w.name} שודרג ל-+${w.upgradeLevel}! (נזק ${w.damage})", 0xFFFFD600.toInt())
         saveProgress()
     }
 
@@ -2055,7 +1105,7 @@ class GameEngine(private val appContext: Context) {
         credits -= cost
         w.owned = true
         w.ammoInMag = w.magSize
-        w.reserveAmmo = w.magSize * 4
+        w.reserveAmmo = w.magSize * 5
         weaponIndex = idx
         audio.play(SfxType.INSTALL)
         showToast("נקנה נשק: ${w.name} (-$cost €$)", 0xFFFFD600.toInt())
@@ -2095,7 +1145,7 @@ class GameEngine(private val appContext: Context) {
             showToast("אין שלל למכירה כרגע", 0xFFFFC107.toInt())
             return
         }
-        val earned = scrapCount * 65
+        val earned = scrapCount * 75
         credits += earned
         scrapCount = 0
         audio.play(SfxType.PICKUP)
@@ -2118,10 +1168,13 @@ class GameEngine(private val appContext: Context) {
         wantedStars = 0
         wantedPhase = WantedPhase.CLEAN
         entities.removeAll { it.role == EnemyRole.NCPD_OFFICER || it.role == EnemyRole.MAXTAC_ELITE }
+        aiVehicles.removeAll { it.role == AiCarRole.NCPD_CHASE || it.role == AiCarRole.MAXTAC_CHASE }
         audio.play(SfxType.HACK)
         showToast("מבוקשות נוקתה דרך הפיקסר (-$cost €$)", 0xFF00FF9C.toInt())
         saveProgress()
     }
+
+    // ==================== DAMAGE, CAR EXPLOSIONS, WANTED & MAIN UPDATE ====================
 
     private fun computeStarsFromHeat(heat: Float): Int = when {
         heat >= 90f -> 5
@@ -2130,6 +1183,43 @@ class GameEngine(private val appContext: Context) {
         heat >= 28f -> 2
         heat >= 12f -> 1
         else -> 0
+    }
+
+    private fun damageAiVehicle(c: AiVehicle, dmg: Int) {
+        if (!c.alive) return
+        c.hp -= dmg
+        c.hitFlash = 0.16f
+
+        if (c.role == AiCarRole.NCPD_CHASE || c.role == AiCarRole.MAXTAC_CHASE || c.role == AiCarRole.TRAFFIC) {
+            addWantedHeat(if (c.role == AiCarRole.TRAFFIC) 16f else 14f)
+        }
+
+        if (c.hp <= 0) {
+            c.alive = false
+            c.wreckTimer = 5.0f
+            carsDestroyed++
+            audio.play(SfxType.EXPLOSION)
+            // Fiery explosion spark burst!
+            spawnSparks(c.x, c.y, 0.45f, 0xFFFF6D00.toInt(), 22)
+            spawnSparks(c.x, c.y, 0.65f, 0xFFFFD600.toInt(), 16)
+
+            val reward = when (c.role) {
+                AiCarRole.GANG_CONVOY -> 260
+                AiCarRole.MAXTAC_CHASE -> 240
+                AiCarRole.NCPD_CHASE -> 150
+                AiCarRole.TRAFFIC -> 65
+            }
+            pickups.add(Pickup(nextId++, c.x + 0.3f, c.y, PickupType.CREDITS, reward))
+            pickups.add(Pickup(nextId++, c.x - 0.3f, c.y, PickupType.SCRAP, 2))
+            addStreetCredXp(25)
+            showToast("💥 פוצצת ${c.model.titleHe}! +$reward €$", 0xFFFF6D00.toInt())
+
+            if (c.role == AiCarRole.GANG_CONVOY && activeGig.type == GigType.CAR_CHASE_CONVOY && !activeGig.completed) {
+                activeGig.progress = activeGig.goal
+                completeActiveGig()
+            }
+            saveProgress()
+        }
     }
 
     private fun damageEntity(e: Entity, dmg: Int, crit: Boolean) {
@@ -2149,32 +1239,32 @@ class GameEngine(private val appContext: Context) {
             if (e.role != EnemyRole.CIVILIAN) {
                 kills++
                 val credDrop = when (e.role) {
-                    EnemyRole.GANG_BOSS -> 160
+                    EnemyRole.CYBERPSYCHO -> 280
+                    EnemyRole.GANG_BOSS -> 180
                     EnemyRole.MAXTAC_ELITE -> 240
-                    else -> Random.nextInt(45, 95)
+                    else -> Random.nextInt(50, 105)
                 }
                 pickups.add(Pickup(nextId++, e.x + 0.25f, e.y, PickupType.CREDITS, credDrop))
-                pickups.add(Pickup(nextId++, e.x - 0.25f, e.y + 0.2f, PickupType.AMMO, 14))
-                if (Random.nextFloat() < 0.7f) {
-                    pickups.add(Pickup(nextId++, e.x, e.y - 0.25f, PickupType.SCRAP, 1))
-                }
-                if (Random.nextFloat() < 0.4f) {
-                    pickups.add(Pickup(nextId++, e.x + 0.15f, e.y + 0.3f, PickupType.MEDKIT, 1))
-                }
+                pickups.add(Pickup(nextId++, e.x - 0.25f, e.y + 0.2f, PickupType.AMMO, 16))
+                if (Random.nextFloat() < 0.72f) pickups.add(Pickup(nextId++, e.x, e.y - 0.25f, PickupType.SCRAP, 1))
+                if (Random.nextFloat() < 0.40f) pickups.add(Pickup(nextId++, e.x + 0.15f, e.y + 0.3f, PickupType.MEDKIT, 1))
 
                 gangs.firstOrNull { it.id == e.gang }?.let { it.rep = (it.rep - 8).coerceIn(-100, 100) }
                 gangs.firstOrNull { it.id == GangId.NET_SYNDICATE && e.gang != GangId.NET_SYNDICATE }?.let {
                     it.rep = (it.rep + 4).coerceIn(-100, 100)
                 }
 
-                addStreetCredXp(if (e.role == EnemyRole.GANG_BOSS) 30 else 15)
+                addStreetCredXp(if (e.role == EnemyRole.CYBERPSYCHO || e.role == EnemyRole.GANG_BOSS) 35 else 15)
                 showToast("חוסל ${e.role.labelHe}! אסוף €$ ותחמושת", if (crit) 0xFFFFD600.toInt() else 0xFFFF2A85.toInt())
 
                 if (!activeGig.completed) {
-                    if (activeGig.type == GigType.KILL_BOSS && (e.role == EnemyRole.GANG_BOSS || activeGig.id == 1)) {
-                        activeGig.progress++
-                        if (activeGig.progress >= activeGig.goal) completeActiveGig()
-                    } else if (activeGig.type == GigType.CLEAR_SQUAD) {
+                    val counts = when (activeGig.type) {
+                        GigType.KILL_BOSS -> e.role == EnemyRole.GANG_BOSS || e.isGigTarget
+                        GigType.CYBERPSYCHO_HUNT -> e.role == EnemyRole.CYBERPSYCHO || e.isGigTarget
+                        GigType.CLEAR_SQUAD -> true
+                        else -> false
+                    }
+                    if (counts) {
                         activeGig.progress++
                         if (activeGig.progress >= activeGig.goal) completeActiveGig()
                     }
@@ -2182,7 +1272,7 @@ class GameEngine(private val appContext: Context) {
                 saveProgress()
             } else {
                 addWantedHeat(28f)
-                showToast("פגעת באזרח! NCPD הוזעקו ★", 0xFFFF1744.toInt())
+                showToast("פגעת באזרח! ניידות NCPD הוזעקו ★", 0xFFFF1744.toInt())
             }
         }
     }
@@ -2192,24 +1282,40 @@ class GameEngine(private val appContext: Context) {
         val newStars = computeStarsFromHeat(wantedHeat)
         if (newStars > wantedStars) {
             showToast(
-                if (newStars == 5) "★★★★★ התראה: MaxTac נחתו בזירה!" else "מבוקשות עלתה ל-${"★".repeat(newStars)}!",
+                if (newStars == 5) "★★★★★ התראה: רכבי MaxTac במרדף אחריך!" else "מבוקשות עלתה ל-${"★".repeat(newStars)} — מרדף משטרתי!",
                 0xFFFF1744.toInt()
             )
         }
         wantedStars = newStars
         if (wantedStars > 0) {
             wantedPhase = WantedPhase.COMBAT_PURSUIT
-            wantedDecayTimer = 6.5f
+            wantedDecayTimer = 7.0f
         }
     }
 
-    private fun damagePlayer(rawDmg: Int) {
+    private fun damagePlayer(rawDmg: Int, fromCarCrash: Boolean = false) {
         if (playerDead || spawnGraceTimer > 0f) return
-        val vehShield = if (inVehicle) 0.55f else 1f
-        val mitigated = max(2, (rawDmg * vehShield * (100f / (100f + computedArmor()))).roundToInt())
-        hp = max(0, hp - mitigated)
-        hurtFlashTimer = 0.25f
-        audio.play(SfxType.HURT)
+        if (inVehicle) {
+            vehicleHp = max(0, vehicleHp - rawDmg)
+            hurtFlashTimer = 0.22f
+            audio.play(if (fromCarCrash) SfxType.CRASH else SfxType.HURT)
+            if (vehicleHp <= 0) {
+                audio.play(SfxType.EXPLOSION)
+                spawnSparks(playerX, playerY, 0.5f, 0xFFFF6D00.toInt(), 20)
+                toggleVehicle()
+                hp = max(12, hp - 25)
+                showToast("💥 הרכב התפוצץ! קפצת החוצה ברגע האחרון!", 0xFFFF1744.toInt())
+                return
+            }
+            // Small spillover damage to driver
+            val spill = max(1, (rawDmg * 0.25f * (100f / (100f + computedArmor()))).roundToInt())
+            hp = max(0, hp - spill)
+        } else {
+            val mitigated = max(2, (rawDmg * (100f / (100f + computedArmor()))).roundToInt())
+            hp = max(0, hp - mitigated)
+            hurtFlashTimer = 0.25f
+            audio.play(SfxType.HURT)
+        }
 
         if (hp > 0 && hp < computedMaxHp() * 0.30f && hasBiomonitor() && medkits > 0) {
             useMedkit()
@@ -2221,25 +1327,23 @@ class GameEngine(private val appContext: Context) {
             fireHeld = false
             sandyActive = false
             audio.sandevistanActive = false
-            showToast("חוסלת! לחץ להתחדשות בחדר הניסיון", 0xFFFF1744.toInt())
+            audio.policeChaseActive = false
+            audio.engineSpeedNorm = 0f
+            showToast("חוסלת! לחץ להתחדשות בכיכר הניאון", 0xFFFF1744.toInt())
         }
     }
 
     private fun spawnSparks(x: Float, y: Float, z: Float, color: Int, count: Int) {
         for (i in 0 until count) {
+            if (sparks.size > 140) break
             val ang = Random.nextFloat() * 2f * PI.toFloat()
-            val spd = 1.2f + Random.nextFloat() * 2.4f
+            val spd = 1.4f + Random.nextFloat() * 3.0f
             sparks.add(
                 Spark3D(
-                    x = x,
-                    y = y,
-                    z = z,
-                    vx = cos(ang) * spd,
-                    vy = sin(ang) * spd,
-                    vz = (Random.nextFloat() - 0.2f) * 2.2f,
-                    color = color,
-                    life = 0.28f,
-                    maxLife = 0.28f
+                    x = x, y = y, z = z,
+                    vx = cos(ang) * spd, vy = sin(ang) * spd,
+                    vz = (Random.nextFloat() - 0.1f) * 2.6f,
+                    color = color, life = 0.34f, maxLife = 0.34f
                 )
             )
         }
@@ -2249,8 +1353,9 @@ class GameEngine(private val appContext: Context) {
         if (paused) return
         val dt = rawDt.coerceIn(0.001f, 0.05f)
 
-        worldMinutes = (worldMinutes + dt * 2f) % (24f * 60f)
+        worldMinutes = (worldMinutes + dt * 1.6f) % (24f * 60f)
         rainTick += dt
+        sirenTimer += dt
 
         if (spawnGraceTimer > 0f) spawnGraceTimer -= dt
         if (toastTimer > 0f) toastTimer -= dt
@@ -2293,35 +1398,41 @@ class GameEngine(private val appContext: Context) {
         }
 
         val worldScale = if (sandyActive) 0.28f else 1f
-        audio.timeScale = worldScale
         val worldDt = dt * worldScale
+        ram = min(computedMaxRam(), ram + dt * (0.72f + ramUpgradeLevel * 0.14f))
 
-        ram = min(computedMaxRam(), ram + dt * (0.68f + ramUpgradeLevel * 0.12f))
         if (playerDead) return
-
         if (fireHeld) triggerFire()
 
+        // 1. Player Movement (On Foot vs High-Speed Cyber Vehicle!)
         val dirX = cos(playerAngle)
         val dirY = sin(playerAngle)
         var movedDist = 0f
 
         if (inVehicle) {
-            val topSpd = activeVehicleModel.maxSpeed * (if (nitroTimer > 0f) 1.32f else 1f)
+            val topSpd = activeVehicleModel.maxSpeed * (if (nitroTimer > 0f) 1.35f else 1f)
             val accel = moveForwardInput * activeVehicleModel.accel
-            vehicleSpeed = (vehicleSpeed + accel * dt).coerceIn(-4.8f, topSpd)
+            vehicleSpeed = (vehicleSpeed + accel * dt).coerceIn(-5.5f, topSpd)
             if (abs(moveForwardInput) < 0.06f && nitroTimer <= 0f) {
-                vehicleSpeed *= max(0f, 1f - dt * 3.0f)
+                vehicleSpeed *= max(0f, 1f - dt * 2.6f)
             }
-            if (abs(moveStrafeInput) > 0.05f) {
+            if (abs(moveStrafeInput) > 0.04f) {
                 val steerSign = if (vehicleSpeed < -0.2f) -1f else 1f
-                val speedFactor = (0.45f + abs(vehicleSpeed) * 0.22f).coerceIn(0.45f, 1.35f)
-                playerAngle += moveStrafeInput * dt * 2.1f * speedFactor * steerSign
+                val speedFactor = (0.45f + abs(vehicleSpeed) * 0.16f).coerceIn(0.45f, 1.35f)
+                val bikeBonus = if (activeVehicleModel.isBike) 1.25f else 1f
+                playerAngle += moveStrafeInput * dt * 2.15f * speedFactor * bikeBonus * steerSign
             }
 
             val nx = playerX + cos(playerAngle) * vehicleSpeed * dt
             val ny = playerY + sin(playerAngle) * vehicleSpeed * dt
-            if (!isWall(nx, playerY, 0.48f)) playerX = nx else vehicleSpeed *= -0.30f
-            if (!isWall(playerX, ny, 0.48f)) playerY = ny else vehicleSpeed *= -0.30f
+            if (!isWall(nx, playerY, 0.48f)) playerX = nx else {
+                if (abs(vehicleSpeed) > 6.5f) audio.play(SfxType.CRASH)
+                vehicleSpeed *= -0.28f
+            }
+            if (!isWall(playerX, ny, 0.48f)) playerY = ny else {
+                if (abs(vehicleSpeed) > 6.5f) audio.play(SfxType.CRASH)
+                vehicleSpeed *= -0.28f
+            }
 
             val car = stations.firstOrNull { it.type == StationType.VEHICLE }
             if (car != null) {
@@ -2330,23 +1441,26 @@ class GameEngine(private val appContext: Context) {
                 car.facingAngle = playerAngle
             }
             movedDist = abs(vehicleSpeed) * dt
+            audio.engineSpeedNorm = (abs(vehicleSpeed) / activeVehicleModel.maxSpeed).coerceIn(0.05f, 1.3f)
 
-            if (abs(vehicleSpeed) > 2.0f) {
-                val ramDmg = if (activeVehicleModel == VehicleModel.NCPD_INTERCEPTOR) 95 else 58
+            // Ramming enemies on foot!
+            if (abs(vehicleSpeed) > 2.2f) {
+                val ramDmg = activeVehicleModel.ramPower
                 for (e in entities) {
-                    if (e.alive && e.ramCooldown <= 0f && hypot(e.x - playerX, e.y - playerY) < 1.05f) {
+                    if (e.alive && e.ramCooldown <= 0f && hypot(e.x - playerX, e.y - playerY) < 1.15f) {
                         e.ramCooldown = 0.55f
                         damageEntity(e, ramDmg, true)
                         spawnSparks(e.x, e.y, 0.4f, 0xFFFFD600.toInt(), 12)
-                        val kx = e.x + cos(playerAngle) * 1.1f
-                        val ky = e.y + sin(playerAngle) * 1.1f
+                        val kx = e.x + cos(playerAngle) * 1.2f
+                        val ky = e.y + sin(playerAngle) * 1.2f
                         if (!isWall(kx, e.y, 0.35f)) e.x = kx
                         if (!isWall(e.x, ky, 0.35f)) e.y = ky
                     }
                 }
             }
         } else {
-            val moveSpd = 4.4f * computedSpeedMult()
+            audio.engineSpeedNorm = 0f
+            val moveSpd = 4.6f * computedSpeedMult()
             var vx = (dirX * moveForwardInput - dirY * moveStrafeInput) * moveSpd
             var vy = (dirY * moveForwardInput + dirX * moveStrafeInput) * moveSpd
             if (dashTimer > 0f) {
@@ -2362,7 +1476,7 @@ class GameEngine(private val appContext: Context) {
         }
 
         if (movedDist > 0.002f) {
-            weaponBobPhase += dt * (if (inVehicle) 18f else 9.5f)
+            weaponBobPhase += dt * (if (inVehicle) 20f else 9.5f)
             weaponBobAmount = min(1f, weaponBobAmount + dt * 6f)
         } else {
             weaponBobAmount = max(0f, weaponBobAmount - dt * 5f)
@@ -2372,11 +1486,58 @@ class GameEngine(private val appContext: Context) {
             if (st.cooldown > 0f) st.cooldown = max(0f, st.cooldown - dt)
         }
 
+        // 2. Open-World Ambient City Streaming (keeps city alive around the player!)
+        ambientSpawnTimer -= dt
+        if (ambientSpawnTimer <= 0f) {
+            ambientSpawnTimer = 2.4f
+            // Despawn far non-gig entities
+            entities.removeAll { !it.isGigTarget && hypot(it.x - playerX, it.y - playerY) > 36f }
+            if (entities.size < 10) {
+                val spot = findRoadSpawnNearPlayer(14f, 26f)
+                if (spot != null) {
+                    val d = city.districtAt(spot.first, spot.second)
+                    if (Random.nextFloat() < 0.42f) {
+                        spawnEntity(EnemyRole.CIVILIAN, GangId.NCPD_CORP, spot.first, spot.second)
+                    } else {
+                        val role = if (Random.nextBoolean()) EnemyRole.RANGED_PUNK else EnemyRole.MELEE_RUSHER
+                        spawnEntity(role, d.gang, spot.first, spot.second)
+                    }
+                }
+            }
+        }
+
+        trafficSpawnTimer -= dt
+        if (trafficSpawnTimer <= 0f) {
+            trafficSpawnTimer = 2.8f
+            aiVehicles.removeAll { it.role == AiCarRole.TRAFFIC && hypot(it.x - playerX, it.y - playerY) > 42f }
+            val trafficCount = aiVehicles.count { it.alive && it.role == AiCarRole.TRAFFIC }
+            if (trafficCount < 7) {
+                val spot = findRoadSpawnNearPlayer(16f, 32f)
+                if (spot != null) {
+                    val models = listOf(VehicleModel.QUADRA_VTECH, VehicleModel.RAYFIELD_CALIBURN, VehicleModel.YAIBA_KUSANAGI)
+                    val m = models[Random.nextInt(models.size)]
+                    val cardinal = (Random.nextInt(4) * (PI / 2.0)).toFloat()
+                    aiVehicles.add(
+                        AiVehicle(
+                            id = nextId++, x = spot.first, y = spot.second,
+                            angle = cardinal, speed = 5.0f + Random.nextFloat() * 2.2f,
+                            model = m, role = AiCarRole.TRAFFIC, hp = m.maxHp, maxHp = m.maxHp,
+                            targetAngle = cardinal
+                        )
+                    )
+                }
+            }
+        }
+
+        // 3. Update ALL AI Vehicles (Live Traffic + Real NCPD/MaxTac Police Chases + Gang Convoy!)
+        updateAiVehicles(dt, worldDt)
+
+        // 4. Update Pickups & 3D Sparks
         var pi = pickups.size - 1
         while (pi >= 0) {
             val pk = pickups[pi]
             pk.phase += dt * 4.5f
-            if (hypot(pk.x - playerX, pk.y - playerY) < 1.25f) {
+            if (hypot(pk.x - playerX, pk.y - playerY) < (if (inVehicle) 2.1f else 1.35f)) {
                 when (pk.type) {
                     PickupType.CREDITS -> {
                         credits += pk.amount
@@ -2394,7 +1555,7 @@ class GameEngine(private val appContext: Context) {
                     }
                     PickupType.SCRAP -> {
                         scrapCount += pk.amount
-                        showToast("+1 שלל סייבר (מכור בחנות!)", 0xFFD500F9.toInt())
+                        showToast("+${pk.amount} שלל סייבר (מכור בחנות!)", 0xFFD500F9.toInt())
                     }
                 }
                 audio.play(SfxType.PICKUP)
@@ -2415,43 +1576,213 @@ class GameEngine(private val appContext: Context) {
             si--
         }
 
+        // 5. Wanted System & Real Police Chase Spawning (1–5 Stars!)
+        val activePoliceCars = aiVehicles.count { it.alive && (it.role == AiCarRole.NCPD_CHASE || it.role == AiCarRole.MAXTAC_CHASE) }
+        audio.policeChaseActive = (wantedStars > 0 && activePoliceCars > 0)
+
         if (wantedStars > 0) {
-            val copsAlive = entities.count { it.alive && (it.role == EnemyRole.NCPD_OFFICER || it.role == EnemyRole.MAXTAC_ELITE) }
-            val anySeesPlayer = !camoActive && entities.any {
-                it.alive && (it.role == EnemyRole.NCPD_OFFICER || it.role == EnemyRole.MAXTAC_ELITE) && hasLineOfSight(it.x, it.y, playerX, playerY)
-            }
+            val copsOnFoot = entities.count { it.alive && (it.role == EnemyRole.NCPD_OFFICER || it.role == EnemyRole.MAXTAC_ELITE) }
+            val anySeesPlayer = !camoActive && (
+                entities.any { it.alive && (it.role == EnemyRole.NCPD_OFFICER || it.role == EnemyRole.MAXTAC_ELITE) && hypot(it.x - playerX, it.y - playerY) < 18f && hasLineOfSight(it.x, it.y, playerX, playerY) } ||
+                    aiVehicles.any { it.alive && (it.role == AiCarRole.NCPD_CHASE || it.role == AiCarRole.MAXTAC_CHASE) && hypot(it.x - playerX, it.y - playerY) < 22f && hasLineOfSight(it.x, it.y, playerX, playerY) }
+                )
+
             if (anySeesPlayer) {
                 wantedPhase = WantedPhase.COMBAT_PURSUIT
-                wantedDecayTimer = 6.5f
+                wantedDecayTimer = 7.0f
             } else {
                 wantedPhase = WantedPhase.SEARCHING
                 wantedDecayTimer -= dt
                 if (wantedDecayTimer <= 0f) {
                     wantedPhase = WantedPhase.COOLDOWN_CLEAR
                     wantedHeat = max(0f, wantedHeat - dt * 15f)
-                    val decayedStars = computeStarsFromHeat(wantedHeat)
-                    if (decayedStars != wantedStars) {
-                        wantedStars = decayedStars
+                    val decayed = computeStarsFromHeat(wantedHeat)
+                    if (decayed != wantedStars) {
+                        wantedStars = decayed
                         snapshotRevision++
                     }
                     if (wantedStars == 0) {
                         wantedHeat = 0f
                         wantedPhase = WantedPhase.CLEAN
-                        showToast("התחמקת מ-NCPD — מבוקשות נוקתה!", 0xFF00FF9C.toInt())
+                        aiVehicles.removeAll { it.role == AiCarRole.NCPD_CHASE || it.role == AiCarRole.MAXTAC_CHASE }
+                        showToast("התחמקת מהמשטרה — מרדף NCPD הסתיים!", 0xFF00FF9C.toInt())
                     }
                 }
             }
+
             ncpdSpawnTimer -= worldDt
-            val maxCops = min(3, wantedStars)
-            if (ncpdSpawnTimer <= 0f && copsAlive < maxCops) {
-                ncpdSpawnTimer = 7.0f
-                val role = if (wantedStars >= 5) EnemyRole.MAXTAC_ELITE else EnemyRole.NCPD_OFFICER
-                val sx = if (playerX > 8f) 2.5f else 13.5f
-                val sy = if (playerY > 8f) 2.5f else 13.5f
-                spawnEntity(role, GangId.NCPD_CORP, sx, sy)
+            val targetPoliceCars = min(4, wantedStars)
+            if (ncpdSpawnTimer <= 0f) {
+                ncpdSpawnTimer = if (wantedStars >= 4) 4.5f else 6.0f
+                if (activePoliceCars < targetPoliceCars) {
+                    val chaseRole = if (wantedStars >= 4) AiCarRole.MAXTAC_CHASE else AiCarRole.NCPD_CHASE
+                    spawnPursuitCar(chaseRole)
+                }
+                if (!inVehicle && copsOnFoot < min(3, wantedStars)) {
+                    val spot = findRoadSpawnNearPlayer(11f, 20f)
+                    if (spot != null) {
+                        val role = if (wantedStars >= 5) EnemyRole.MAXTAC_ELITE else EnemyRole.NCPD_OFFICER
+                        spawnEntity(role, GangId.NCPD_CORP, spot.first, spot.second)
+                    }
+                }
             }
         }
 
+        // 6. Update Foot Enemies & Civilians
+        updateEntities(dt, worldDt)
+    }
+
+    private fun updateAiVehicles(dt: Float, worldDt: Float) {
+        var vi = aiVehicles.size - 1
+        while (vi >= 0) {
+            val c = aiVehicles[vi]
+            if (c.hitFlash > 0f) c.hitFlash -= dt
+            if (c.ramCooldown > 0f) c.ramCooldown -= dt
+            if (c.turnCooldown > 0f) c.turnCooldown -= worldDt
+
+            if (!c.alive) {
+                c.wreckTimer -= dt
+                if (c.wreckTimer <= 0f) aiVehicles.removeAt(vi)
+                vi--
+                continue
+            }
+
+            if (c.hackStunTimer > 0f) {
+                c.hackStunTimer -= worldDt
+                c.speed *= max(0f, 1f - dt * 5f)
+                if (Random.nextFloat() < worldDt * 4f) spawnSparks(c.x, c.y, 0.5f, 0xFF00E5FF.toInt(), 2)
+                vi--
+                continue
+            }
+
+            val dxP = playerX - c.x
+            val dyP = playerY - c.y
+            val distP = hypot(dxP, dyP).coerceAtLeast(0.01f)
+
+            // Keep active convoy Gig waypoint locked onto moving convoy car!
+            if (c.role == AiCarRole.GANG_CONVOY && activeGig.type == GigType.CAR_CHASE_CONVOY && !activeGig.completed) {
+                activeGig.targetX = c.x
+                activeGig.targetY = c.y
+            }
+
+            if (c.role == AiCarRole.NCPD_CHASE || c.role == AiCarRole.MAXTAC_CHASE) {
+                // REAL POLICE PURSUIT AI: steer toward player with obstacle-avoiding wall feelers!
+                if (distP > 44f) {
+                    // Respawn closer ahead/behind on a boulevard so chase stays intense!
+                    val spot = findRoadSpawnNearPlayer(14f, 24f)
+                    if (spot != null) {
+                        c.x = spot.first
+                        c.y = spot.second
+                    }
+                }
+
+                val desiredSpd = when {
+                    c.role == AiCarRole.MAXTAC_CHASE -> 11.4f
+                    wantedStars >= 3 -> 10.6f
+                    else -> 8.8f
+                }
+                c.speed += (desiredSpd - c.speed) * min(1f, worldDt * 2.5f)
+
+                var desiredAng = atan2(dyP, dxP)
+                // Wall-avoidance feelers so police cars smoothly corner around skyscrapers!
+                val probeDist = 2.1f
+                val frontBlocked = isWall(c.x + cos(c.angle) * probeDist, c.y + sin(c.angle) * probeDist, 0.52f)
+                if (frontBlocked) {
+                    val leftFree = !isWall(c.x + cos(c.angle - 0.9f) * probeDist, c.y + sin(c.angle - 0.9f) * probeDist, 0.5f)
+                    val rightFree = !isWall(c.x + cos(c.angle + 0.9f) * probeDist, c.y + sin(c.angle + 0.9f) * probeDist, 0.5f)
+                    desiredAng = when {
+                        leftFree && !rightFree -> c.angle - 1.35f
+                        rightFree && !leftFree -> c.angle + 1.35f
+                        else -> c.angle + 1.45f
+                    }
+                }
+                val diff = normalizeAngle(desiredAng - c.angle)
+                c.angle = normalizeAngle(c.angle + diff.coerceIn(-2.8f * worldDt, 2.8f * worldDt))
+
+                // Police Drive-By shooting when chasing within 13 tiles!
+                c.shootCooldown -= worldDt
+                if (!camoActive && distP < 13.5f && c.shootCooldown <= 0f && hasLineOfSight(c.x, c.y, playerX, playerY)) {
+                    c.shootCooldown = if (c.role == AiCarRole.MAXTAC_CHASE) 0.95f else 1.45f
+                    audio.play(SfxType.PISTOL)
+                    spawnSparks(c.x, c.y, 0.6f, 0xFFFFEA00.toInt(), 4)
+                    val acc = (0.58f - distP * 0.025f).coerceIn(0.18f, 0.58f)
+                    if (Random.nextFloat() < acc) {
+                        damagePlayer(if (c.role == AiCarRole.MAXTAC_CHASE) 16 else 10)
+                    }
+                }
+            } else {
+                // TRAFFIC & GANG CONVOY road cruising AI (follows city boulevards & turns at intersections!)
+                val cruiseSpd = if (c.role == AiCarRole.GANG_CONVOY) 8.4f else 5.2f
+                c.speed += (cruiseSpd - c.speed) * min(1f, worldDt * 2f)
+
+                val aheadX = c.x + cos(c.angle) * 2.4f
+                val aheadY = c.y + sin(c.angle) * 2.4f
+                val mx = floor(c.x).toInt()
+                val my = floor(c.y).toInt()
+                val atIntersection = city.roadCenters.any { abs(mx - it) <= 1 } && city.roadCenters.any { abs(my - it) <= 1 }
+
+                if (isWall(aheadX, aheadY, 0.55f) || (atIntersection && c.turnCooldown <= 0f && Random.nextFloat() < 0.35f)) {
+                    c.turnCooldown = 2.6f
+                    val turn = if (Random.nextBoolean()) (PI / 2.0).toFloat() else (-PI / 2.0).toFloat()
+                    val cand = normalizeAngle(c.angle + turn)
+                    if (!isWall(c.x + cos(cand) * 2.2f, c.y + sin(cand) * 2.2f, 0.55f)) {
+                        c.targetAngle = cand
+                    } else {
+                        c.targetAngle = normalizeAngle(c.angle + PI.toFloat())
+                    }
+                }
+                val diff = normalizeAngle(c.targetAngle - c.angle)
+                c.angle = normalizeAngle(c.angle + diff.coerceIn(-3.2f * worldDt, 3.2f * worldDt))
+
+                // Gang convoy shoots back if player gets close!
+                if (c.role == AiCarRole.GANG_CONVOY) {
+                    c.shootCooldown -= worldDt
+                    if (distP < 12f && c.shootCooldown <= 0f && hasLineOfSight(c.x, c.y, playerX, playerY)) {
+                        c.shootCooldown = 1.35f
+                        audio.play(SfxType.SMG)
+                        if (Random.nextFloat() < 0.42f) damagePlayer(10)
+                    }
+                }
+            }
+
+            // Integrate vehicle position with wall sliding
+            val nx = c.x + cos(c.angle) * c.speed * worldDt
+            val ny = c.y + sin(c.angle) * c.speed * worldDt
+            if (!isWall(nx, c.y, 0.50f)) c.x = nx else c.angle = normalizeAngle(c.angle + 1.1f)
+            if (!isWall(c.x, ny, 0.50f)) c.y = ny else c.angle = normalizeAngle(c.angle - 1.1f)
+
+            // Car-to-Player & Car-to-Car RAMMING collisions!
+            val newDist = hypot(playerX - c.x, playerY - c.y)
+            if (newDist < 1.35f && c.ramCooldown <= 0f) {
+                c.ramCooldown = 0.65f
+                audio.play(SfxType.CRASH)
+                spawnSparks((playerX + c.x) * 0.5f, (playerY + c.y) * 0.5f, 0.45f, 0xFFFFD600.toInt(), 14)
+
+                if (inVehicle) {
+                    // High-speed car clash! Faster/heavier car deals massive damage!
+                    val myImpact = (activeVehicleModel.ramPower * (0.6f + abs(vehicleSpeed) / 10f)).roundToInt()
+                    damageAiVehicle(c, myImpact)
+                    val theirImpact = if (c.role == AiCarRole.NCPD_CHASE || c.role == AiCarRole.MAXTAC_CHASE) 24 else 12
+                    damagePlayer(theirImpact, fromCarCrash = true)
+                    // Bounce apart
+                    val pushAng = atan2(c.y - playerY, c.x - playerX)
+                    val px = c.x + cos(pushAng) * 1.1f
+                    val py = c.y + sin(pushAng) * 1.1f
+                    if (!isWall(px, c.y, 0.5f)) c.x = px
+                    if (!isWall(c.x, py, 0.5f)) c.y = py
+                } else {
+                    // Hit while on foot!
+                    if (c.speed > 2.5f) {
+                        damagePlayer(if (c.role == AiCarRole.TRAFFIC) 14 else 22, fromCarCrash = true)
+                    }
+                }
+            }
+
+            vi--
+        }
+    }
+
+    private fun updateEntities(dt: Float, worldDt: Float) {
         var ei = entities.size - 1
         while (ei >= 0) {
             val e = entities[ei]
@@ -2469,7 +1800,7 @@ class GameEngine(private val appContext: Context) {
             if (e.burnTimer > 0f) {
                 e.burnTimer -= worldDt
                 if (Random.nextFloat() < worldDt * 3.5f) {
-                    damageEntity(e, 8, false)
+                    damageEntity(e, 9, false)
                     spawnSparks(e.x, e.y, 0.55f, 0xFFFF6D00.toInt(), 2)
                 }
             }
@@ -2483,12 +1814,17 @@ class GameEngine(private val appContext: Context) {
             val dx = playerX - e.x
             val dy = playerY - e.y
             val dist = hypot(dx, dy).coerceAtLeast(0.001f)
-            val canSee = !camoActive && e.blindTimer <= 0f && hasLineOfSight(e.x, e.y, playerX, playerY)
+            if (dist > 34f && !e.isGigTarget) {
+                ei--
+                continue
+            }
+
+            val canSee = !camoActive && e.blindTimer <= 0f && dist < 18f && hasLineOfSight(e.x, e.y, playerX, playerY)
 
             if (e.role == EnemyRole.CIVILIAN) {
                 e.strafeTimer -= worldDt
                 if (e.strafeTimer <= 0f) {
-                    e.strafeTimer = 2.5f + Random.nextFloat() * 2f
+                    e.strafeTimer = 2.5f + Random.nextFloat() * 2.5f
                     val ang = Random.nextFloat() * 2f * PI.toFloat()
                     e.vx = cos(ang) * e.speed
                     e.vy = sin(ang) * e.speed
@@ -2504,8 +1840,8 @@ class GameEngine(private val appContext: Context) {
                 val nxDir = dx / dist
                 val nyDir = dy / dist
 
-                if (e.role == EnemyRole.MELEE_RUSHER) {
-                    if (dist > 1.25f) {
+                if (e.role == EnemyRole.MELEE_RUSHER || e.role == EnemyRole.CYBERPSYCHO) {
+                    if (dist > 1.25f && dist < 24f) {
                         mx = nxDir * e.speed
                         my = nyDir * e.speed
                     }
@@ -2515,15 +1851,17 @@ class GameEngine(private val appContext: Context) {
                         e.strafeTimer = 1.4f + Random.nextFloat() * 1.4f
                         e.strafeDir = -e.strafeDir
                     }
-                    if (!canSee || dist > 6.8f) {
-                        mx = nxDir * e.speed
-                        my = nyDir * e.speed
-                    } else if (dist < 3.2f) {
-                        mx = -nxDir * e.speed * 0.65f + (-nyDir) * e.strafeDir * e.speed * 0.6f
-                        my = -nyDir * e.speed * 0.65f + nxDir * e.strafeDir * e.speed * 0.6f
-                    } else {
-                        mx = (-nyDir) * e.strafeDir * e.speed * 0.72f
-                        my = nxDir * e.strafeDir * e.speed * 0.72f
+                    if (dist < 24f) {
+                        if (!canSee || dist > 7.5f) {
+                            mx = nxDir * e.speed
+                            my = nyDir * e.speed
+                        } else if (dist < 3.4f) {
+                            mx = -nxDir * e.speed * 0.65f + (-nyDir) * e.strafeDir * e.speed * 0.6f
+                            my = -nyDir * e.speed * 0.65f + nxDir * e.strafeDir * e.speed * 0.6f
+                        } else {
+                            mx = (-nyDir) * e.strafeDir * e.speed * 0.72f
+                            my = nxDir * e.strafeDir * e.speed * 0.72f
+                        }
                     }
                 }
 
@@ -2531,32 +1869,32 @@ class GameEngine(private val appContext: Context) {
                 val ney = e.y + my * worldDt
                 if (!isWall(nex, e.y, 0.32f)) e.x = nex
                 if (!isWall(e.x, ney, 0.32f)) e.y = ney
-                e.animTime += worldDt * (if (e.role == EnemyRole.MELEE_RUSHER) 8f else 5f)
+                e.animTime += worldDt * (if (e.role == EnemyRole.MELEE_RUSHER || e.role == EnemyRole.CYBERPSYCHO) 8f else 5f)
 
                 e.fireCooldown -= worldDt
                 if (canSee && dist <= e.attackRange && e.fireCooldown <= 0f) {
                     e.fireCooldown = when (e.role) {
-                        EnemyRole.MELEE_RUSHER -> 0.90f
+                        EnemyRole.MELEE_RUSHER, EnemyRole.CYBERPSYCHO -> 0.85f
                         EnemyRole.GANG_BOSS -> 0.95f
                         EnemyRole.MAXTAC_ELITE -> 0.85f
                         else -> 1.35f
                     }
                     e.attackFlash = 0.22f
-                    if (e.role == EnemyRole.MELEE_RUSHER) {
+                    if (e.role == EnemyRole.MELEE_RUSHER || e.role == EnemyRole.CYBERPSYCHO) {
                         audio.play(SfxType.MELEE)
                         damagePlayer(e.attackDamage)
                     } else {
                         audio.play(SfxType.PISTOL)
-                        val accuracy = (0.64f - dist * 0.04f).coerceIn(0.22f, 0.68f)
-                        if (Random.nextFloat() < accuracy) {
-                            damagePlayer(e.attackDamage)
-                        }
+                        val accuracy = (0.62f - dist * 0.035f).coerceIn(0.20f, 0.65f)
+                        if (Random.nextFloat() < accuracy) damagePlayer(e.attackDamage)
                     }
                 }
             }
             ei--
         }
     }
+
+    // ==================== RAYCASTING & TARGETING HELPERS ====================
 
     private fun isWall(x: Float, y: Float, margin: Float = 0.1f): Boolean {
         val checks = arrayOf(
@@ -2591,7 +1929,7 @@ class GameEngine(private val appContext: Context) {
 
     private fun castHitRay(ox: Float, oy: Float, dx: Float, dy: Float, maxDist: Float): RayHit {
         var dist = 0.05f
-        val step = 0.08f
+        val step = 0.10f
         while (dist < maxDist) {
             val px = ox + dx * dist
             val py = oy + dy * dist
@@ -2611,14 +1949,14 @@ class GameEngine(private val appContext: Context) {
         val d = hypot(dx, dy)
         if (d < 0.2f) return true
         val hit = castHitRay(x0, y0, dx / d, dy / d, d)
-        return !hit.hitWall || hit.dist >= d - 0.2f
+        return !hit.hitWall || hit.dist >= d - 0.25f
     }
 
     fun findTargetedEnemy(): Entity? {
         val dirX = cos(playerAngle)
         val dirY = sin(playerAngle)
         var best: Entity? = null
-        var bestD = 14f
+        var bestD = 18f
         for (e in entities) {
             if (!e.alive || e.role == EnemyRole.CIVILIAN) continue
             val ex = e.x - playerX
@@ -2626,7 +1964,7 @@ class GameEngine(private val appContext: Context) {
             val proj = ex * dirX + ey * dirY
             if (proj <= 0.2f || proj >= bestD) continue
             val perp = abs(ex * (-dirY) + ey * dirX)
-            if (perp < 0.90f && hasLineOfSight(playerX, playerY, e.x, e.y)) {
+            if (perp < 0.95f && hasLineOfSight(playerX, playerY, e.x, e.y)) {
                 bestD = proj
                 best = e
             }
@@ -2636,7 +1974,7 @@ class GameEngine(private val appContext: Context) {
 
     fun nearestStation(): StationType? {
         var best: StationType? = null
-        var bestD = 3.0f
+        var bestD = 3.3f
         for (st in stations) {
             if (st.type == StationType.VEHICLE && inVehicle) continue
             val d = hypot(st.x - playerX, st.y - playerY)
@@ -2648,10 +1986,19 @@ class GameEngine(private val appContext: Context) {
         return best
     }
 
-    private fun shadeColor(argb: Int, factor: Float, rTint: Float, gTint: Float, bTint: Float): Int {
-        val r = (((argb ushr 16) and 0xFF) * factor * rTint).toInt().coerceIn(0, 255)
-        val g = (((argb ushr 8) and 0xFF) * factor * gTint).toInt().coerceIn(0, 255)
-        val b = ((argb and 0xFF) * factor * bTint).toInt().coerceIn(0, 255)
+    fun nearestAiCarLabel(): String? {
+        if (inVehicle) return null
+        val c = aiVehicles.filter { it.alive }.minByOrNull { hypot(it.x - playerX, it.y - playerY) } ?: return null
+        return if (hypot(c.x - playerX, c.y - playerY) <= 3.6f) c.model.titleHe else null
+    }
+
+    // ==================== OPEN-WORLD 480x240 RENDERER (SKYLINE + 128x128 TEXTURES + HD SPRITES) ====================
+
+    private fun shadeAndFog(argb: Int, factor: Float, fogAmt: Float, fogR: Int, fogG: Int, fogB: Int, rTint: Float, gTint: Float, bTint: Float): Int {
+        val invFog = 1f - fogAmt
+        val r = ((((argb ushr 16) and 0xFF) * factor * rTint) * invFog + fogR * fogAmt).toInt().coerceIn(0, 255)
+        val g = ((((argb ushr 8) and 0xFF) * factor * gTint) * invFog + fogG * fogAmt).toInt().coerceIn(0, 255)
+        val b = (((argb and 0xFF) * factor * bTint) * invFog + fogB * fogAmt).toInt().coerceIn(0, 255)
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
@@ -2673,18 +2020,18 @@ class GameEngine(private val appContext: Context) {
 
         val hour = worldMinutes / 60f
         val isNight = hour < 6f || hour >= 19f
-        var rTint = if (isNight) 0.94f else 1.12f
-        var gTint = if (isNight) 0.96f else 1.08f
+        var rTint = if (isNight) 0.95f else 1.10f
+        var gTint = if (isNight) 0.97f else 1.06f
         var bTint = if (isNight) 1.12f else 0.96f
         if (sandyActive) {
-            rTint *= 0.72f
-            gTint *= 1.25f
-            bTint *= 1.15f
+            rTint *= 0.72f; gTint *= 1.24f; bTint *= 1.14f
         } else if (camoActive) {
-            rTint *= 0.75f
-            gTint *= 1.1f
-            bTint *= 1.3f
+            rTint *= 0.75f; gTint *= 1.10f; bTint *= 1.30f
         }
+
+        val fogR = if (isNight) 22 else 118
+        val fogG = if (isNight) 24 else 98
+        val fogB = if (isNight) 46 else 124
 
         val halfH = rh / 2
         val rayDirX0 = dirX - planeX
@@ -2692,6 +2039,22 @@ class GameEngine(private val appContext: Context) {
         val rayDirX1 = dirX + planeX
         val rayDirY1 = dirY + planeY
 
+        // 1. Open-World 360-degree Panoramic Cyberpunk Skyline Skybox (Top Half 0..119)
+        val skySrc = if (isNight) art.skyboxNight else art.skyboxDay
+        val skyShift = (((playerAngle / (2.0 * PI)) * art.skyW).toInt() and (art.skyW - 1))
+        for (y in 0 until halfH) {
+            val srcRow = y * art.skyW
+            val dstRow = y * rw
+            for (x in 0 until rw) {
+                val sx = (skyShift + (x * 460 / rw)) and (art.skyW - 1)
+                pixels[dstRow + x] = skySrc[srcRow + sx]
+            }
+        }
+        val horOff = halfH * rw
+        val horCol = (0xFF shl 24) or (fogR shl 16) or (fogG shl 8) or fogB
+        for (x in 0 until rw) pixels[horOff + x] = horCol
+
+        // 2. Road-Aware 128x128 Floor Casting (Asphalt Roads, Crosswalks, Sidewalks, Plazas!)
         for (y in halfH + 1 until rh) {
             val p = y - halfH
             val rowDist = (0.5f * focal) / p
@@ -2699,24 +2062,24 @@ class GameEngine(private val appContext: Context) {
             val floorStepY = rowDist * (rayDirY1 - rayDirY0) / rw
             var fx = playerX + rowDist * rayDirX0
             var fy = playerY + rowDist * rayDirY0
-            val shade = (1f / (1f + rowDist * 0.12f)).coerceIn(0.20f, 1f)
-            val ceilY = rh - 1 - y
-            val rowOffFloor = y * rw
-            val rowOffCeil = ceilY * rw
+            val shade = (1f / (1f + rowDist * 0.08f)).coerceIn(0.28f, 1f)
+            val fog = ((rowDist - 8f) / 17f).coerceIn(0f, 0.92f)
+            val rowOff = y * rw
 
             for (x in 0 until rw) {
-                val tx = (floor(fx * 64f).toInt()) and 63
-                val ty = (floor(fy * 64f).toInt()) and 63
-                val tIdx = (ty shl 6) + tx
-                pixels[rowOffFloor + x] = shadeColor(art.floorTex[tIdx], shade, rTint, gTint, bTint)
-                pixels[rowOffCeil + x] = shadeColor(art.ceilTex[tIdx], shade * 0.9f, rTint, gTint, bTint)
+                val mx = fx.toInt().coerceIn(0, mapW - 1)
+                val my = fy.toInt().coerceIn(0, mapH - 1)
+                val fType = floorMap[my * mapW + mx]
+                val tx = ((fx * 128f).toInt()) and 127
+                val ty = ((fy * 128f).toInt()) and 127
+                val col = art.floorTextures[fType][(ty shl 7) + tx]
+                pixels[rowOff + x] = shadeAndFog(col, shade, fog, fogR, fogG, fogB, rTint, gTint, bTint)
                 fx += floorStepX
                 fy += floorStepY
             }
         }
-        val horOff = halfH * rw
-        for (x in 0 until rw) pixels[horOff + x] = 0xFF0A0D18.toInt()
 
+        // 3. 128x128 Tall Cyberpunk Skyscraper Wall Raycaster with Atmospheric Fog
         for (x in 0 until rw) {
             val cameraX = 2f * x / rw - 1f
             val rayDirX = dirX + planeX * cameraX
@@ -2751,7 +2114,7 @@ class GameEngine(private val appContext: Context) {
             var hit = 0
             var side = 0
             var guard = 0
-            while (hit == 0 && guard < 40) {
+            while (hit == 0 && guard < 28) {
                 guard++
                 if (sideDistX < sideDistY) {
                     sideDistX += deltaDistX
@@ -2769,65 +2132,108 @@ class GameEngine(private val appContext: Context) {
                 }
             }
 
+            if (hit == 0) {
+                zBuffer[x] = 28f
+                continue
+            }
+
             val perpWallDist = (if (side == 0) sideDistX - deltaDistX else sideDistY - deltaDistY).coerceAtLeast(0.05f)
             zBuffer[x] = perpWallDist
 
-            val lineHeight = (focal / perpWallDist).toInt()
-            val drawStart = max(0, -lineHeight / 2 + halfH)
-            val drawEnd = min(rh - 1, lineHeight / 2 + halfH)
+            // Make buildings feel taller than indoor rooms (1.75x height upward!)
+            val baseHeight = (focal / perpWallDist).toInt()
+            val wallBottom = min(rh - 1, baseHeight / 2 + halfH)
+            val wallTop = max(0, halfH - (baseHeight * 1.45f).toInt())
+            val totalWallPx = max(1, (baseHeight / 2 + halfH) - (halfH - (baseHeight * 1.45f).toInt()))
 
             var wallX = if (side == 0) playerY + perpWallDist * rayDirY else playerX + perpWallDist * rayDirX
             wallX -= floor(wallX)
+            var texX = (wallX * 128f).toInt().coerceIn(0, 127)
+            if (side == 0 && rayDirX > 0f) texX = 127 - texX
+            if (side == 1 && rayDirY < 0f) texX = 127 - texX
 
-            var texX = (wallX * 64f).toInt().coerceIn(0, 63)
-            if (side == 0 && rayDirX > 0f) texX = 63 - texX
-            if (side == 1 && rayDirY < 0f) texX = 63 - texX
+            val tex = art.wallTextures[hit.coerceIn(1, 8)]
+            val step = 128f / totalWallPx
+            val rawTop = halfH - (baseHeight * 1.45f).toInt()
+            var texPos = (wallTop - rawTop) * step
+            val shade = ((if (side == 1) 0.78f else 1f) / (1f + perpWallDist * 0.055f)).coerceIn(0.25f, 1f)
+            val fog = ((perpWallDist - 10f) / 16f).coerceIn(0f, 0.92f)
 
-            val tex = art.wallTextures[hit.coerceIn(1, 5)]
-            val step = 64f / lineHeight.coerceAtLeast(1)
-            var texPos = (drawStart - halfH + lineHeight / 2) * step
-            val shade = ((if (side == 1) 0.78f else 1f) / (1f + perpWallDist * 0.08f)).coerceIn(0.22f, 1f)
-
-            for (y in drawStart..drawEnd) {
-                val texY = texPos.toInt() and 63
+            for (y in wallTop..wallBottom) {
+                val texY = texPos.toInt() and 127
                 texPos += step
-                pixels[y * rw + x] = shadeColor(tex[(texY shl 6) + texX], shade, rTint, gTint, bTint)
+                pixels[y * rw + x] = shadeAndFog(tex[(texY shl 7) + texX], shade, fog, fogR, fogG, fogB, rTint, gTint, bTint)
             }
         }
 
-        val drawList = ArrayList<DrawSprite>(entities.size + pickups.size + stations.size)
+        // 4. Z-Buffered Sprites (Live AI/Police Cars + Parked Car + Stations + Pickups + 64x80 Characters)
+        val drawList = ArrayList<DrawSprite>(entities.size + aiVehicles.size + pickups.size + 12)
+        val maxDistSq = 25f * 25f
+        val sirenPhase = if (((sirenTimer * 6f).toInt() and 1) == 0) 0 else 1
+
+        // Helper for multi-angle vehicle rendering
+        fun addVehicleSprite(vx: Float, vy: Float, facing: Float, model: VehicleModel, hpRatio: Float, tint: Int, forceSiren: Boolean) {
+            val dx = vx - playerX
+            val dy = vy - playerY
+            val dSq = dx * dx + dy * dy
+            if (dSq > maxDistSq) return
+            val angleToPlayer = atan2(playerY - vy, playerX - vx)
+            val rel = normalizeAngle(angleToPlayer - facing)
+            val absRel = abs(rel)
+            val (view, flip) = when {
+                absRel < 0.70f -> VehicleView.FRONT to false
+                absRel > 2.44f -> VehicleView.REAR to false
+                else -> VehicleView.SIDE to (rel < 0f)
+            }
+            val sPhase = if (model.isPolice && forceSiren) sirenPhase else 0
+            val vTex = art.vehicleTextures[Triple(model, view, sPhase)] ?: return
+            val scW = if (view == VehicleView.SIDE) 2.25f else 1.62f
+            val scH = 1.08f
+            drawList.add(DrawSprite(vx, vy, dSq, vTex, scW, scH, 16, flip, tint, hpRatio))
+        }
+
+        // Live Traffic, NCPD Chase Cars, MaxTac Armored & Gang Convoy!
+        for (c in aiVehicles) {
+            val tint = when {
+                !c.alive -> 0xFF331810.toInt()
+                c.hitFlash > 0f -> 0xFFFFEEEE.toInt()
+                c.hackStunTimer > 0f -> 0xFF00E5FF.toInt()
+                else -> 0
+            }
+            val hpR = if (c.alive && c.role != AiCarRole.TRAFFIC) c.hp.toFloat() / c.maxHp else -1f
+            val flashing = c.alive && (c.role == AiCarRole.NCPD_CHASE || c.role == AiCarRole.MAXTAC_CHASE)
+            addVehicleSprite(c.x, c.y, c.angle, c.model, hpR, tint, flashing)
+        }
+
+        // Stations & Player's Parked Vehicle
         for (st in stations) {
             val dx = st.x - playerX
             val dy = st.y - playerY
+            val dSq = dx * dx + dy * dy
+            if (dSq > maxDistSq) continue
             if (st.type == StationType.VEHICLE) {
-                if (inVehicle) continue
-                val angleToPlayer = atan2(playerY - st.y, playerX - st.x)
-                val rel = normalizeAngle(angleToPlayer - st.facingAngle)
-                val absRel = abs(rel)
-                val (view, flip) = when {
-                    absRel < 0.70f -> VehicleView.FRONT to false
-                    absRel > 2.44f -> VehicleView.REAR to false
-                    else -> VehicleView.SIDE to (rel < 0f)
-                }
-                val vTex = art.vehicleTextures[activeVehicleModel to view] ?: continue
-                val scW = if (view == VehicleView.SIDE) 2.15f else 1.55f
-                val scH = 1.05f
-                drawList.add(DrawSprite(st.x, st.y, dx * dx + dy * dy, vTex, scW, scH, 16, flip, 0, -1f))
+                if (!inVehicle) addVehicleSprite(st.x, st.y, st.facingAngle, activeVehicleModel, -1f, 0, activeVehicleModel.isPolice)
             } else {
                 val tex = art.stationSprites[st.type] ?: continue
-                drawList.add(DrawSprite(st.x, st.y, dx * dx + dy * dy, tex, 0.95f, 0.98f, 6, false, 0, -1f))
+                drawList.add(DrawSprite(st.x, st.y, dSq, tex, 0.96f, 1.0f, 6, false, 0, -1f))
             }
         }
+
         for (pk in pickups) {
             val dx = pk.x - playerX
             val dy = pk.y - playerY
+            val dSq = dx * dx + dy * dy
+            if (dSq > maxDistSq) continue
             val tex = art.pickupSprites[pk.type] ?: continue
             val bob = (sin(pk.phase) * 6f).toInt()
-            drawList.add(DrawSprite(pk.x, pk.y, dx * dx + dy * dy, tex, 0.50f, 0.50f, 38 + bob, false, 0, -1f))
+            drawList.add(DrawSprite(pk.x, pk.y, dSq, tex, 0.48f, 0.48f, 40 + bob, false, 0, -1f))
         }
+
         for (e in entities) {
             val dx = e.x - playerX
             val dy = e.y - playerY
+            val dSq = dx * dx + dy * dy
+            if (dSq > maxDistSq) continue
             val frame = when {
                 !e.alive -> 3
                 e.attackFlash > 0f -> 2
@@ -2841,9 +2247,11 @@ class GameEngine(private val appContext: Context) {
                 e.blindTimer > 0f -> 0xFFD500F9.toInt()
                 else -> 0
             }
-            val sc = if (e.role == EnemyRole.GANG_BOSS || e.role == EnemyRole.MAXTAC_ELITE) 1.15f else 0.95f
+            val isBoss = e.role == EnemyRole.GANG_BOSS || e.role == EnemyRole.MAXTAC_ELITE || e.role == EnemyRole.CYBERPSYCHO
+            val scW = if (isBoss) 0.98f else 0.80f
+            val scH = if (isBoss) 1.22f else 1.00f
             val hpR = if (e.alive && e.role != EnemyRole.CIVILIAN) e.hp.toFloat() / e.maxHp else -1f
-            drawList.add(DrawSprite(e.x, e.y, dx * dx + dy * dy, tex, sc, sc, 6, false, tint, hpR))
+            drawList.add(DrawSprite(e.x, e.y, dSq, tex, scW, scH, 6, false, tint, hpR))
         }
 
         drawList.sortByDescending { it.distSq }
@@ -2854,7 +2262,7 @@ class GameEngine(private val appContext: Context) {
             val sy = sp.y - playerY
             val transformX = invDet * (dirY * sx - dirX * sy)
             val transformY = invDet * (-planeY * sx + planeX * sy)
-            if (transformY <= 0.18f) continue
+            if (transformY <= 0.22f) continue
 
             val screenX = ((rw / 2f) * (1f + transformX / transformY)).toInt()
             val spH = abs((focal / transformY) * sp.scaleH).toInt().coerceIn(2, rh * 3)
@@ -2865,7 +2273,8 @@ class GameEngine(private val appContext: Context) {
             val drawEndY = min(rh - 1, spH / 2 + halfH + vMove)
             val drawStartX = max(0, -spW / 2 + screenX)
             val drawEndX = min(rw - 1, spW / 2 + screenX)
-            val shade = (1f / (1f + transformY * 0.075f)).coerceIn(0.32f, 1f)
+            val shade = (1f / (1f + transformY * 0.06f)).coerceIn(0.35f, 1f)
+            val fog = ((transformY - 12f) / 15f).coerceIn(0f, 0.82f)
             val tw = sp.tex.w
             val th = sp.tex.h
             val tPix = sp.tex.pixels
@@ -2882,13 +2291,13 @@ class GameEngine(private val appContext: Context) {
                     pixels[y * rw + stripe] = if (sp.tintOverlay != 0) {
                         blendHalf(col, sp.tintOverlay)
                     } else {
-                        shadeColor(col, shade, rTint, gTint, bTint)
+                        shadeAndFog(col, shade, fog, fogR, fogG, fogB, rTint, gTint, bTint)
                     }
                 }
             }
 
             if (sp.hpRatio >= 0f && screenX in 14 until rw - 14) {
-                val barW = (spW * 0.55f).toInt().coerceIn(14, 56)
+                val barW = (spW * 0.55f).toInt().coerceIn(16, 62)
                 val barY = (drawStartY - 6).coerceIn(2, rh - 6)
                 val x0 = (screenX - barW / 2).coerceIn(0, rw - 1)
                 val x1 = (screenX + barW / 2).coerceIn(0, rw - 1)
@@ -2903,6 +2312,7 @@ class GameEngine(private val appContext: Context) {
             }
         }
 
+        // 5. 3D Hit & Explosion Sparks
         for (sk in sparks) {
             val sx = sk.x - playerX
             val sy = sk.y - playerY
@@ -2920,8 +2330,9 @@ class GameEngine(private val appContext: Context) {
             }
         }
 
+        // 6. Optional Neon Rain
         if (rainEnabled) {
-            val tick = ((rainTick * 95f).toInt()) and 0x7FFF
+            val tick = ((rainTick * 98f).toInt()) and 0x7FFF
             for (i in 0 until 55) {
                 val rx = (i * 53 + tick * 2) % rw
                 val ry = (i * 37 + tick * 5) % (rh - 7)
@@ -2933,12 +2344,14 @@ class GameEngine(private val appContext: Context) {
             }
         }
 
+        // 7. First-Person 128x96 High-Res Weapons OR High-Res Cyber Cockpit
         if (inVehicle) {
             drawHighResVehicleCockpit()
         } else {
-            drawWeaponHud()
+            drawHighResWeaponHud()
         }
 
+        // 8. Crosshair & Hitmarker
         val cx = rw / 2
         val cy = rh / 2
         val chCol = if (hitMarkerTimer > 0f) 0xFFFF2A55.toInt() else 0xFF00F0FF.toInt()
@@ -2957,11 +2370,18 @@ class GameEngine(private val appContext: Context) {
             }
         }
 
+        // 9. Hurt Red Vignette & Police Siren Screen Edge Glow during chase
         if (hurtFlashTimer > 0f) {
             for (y in 0 until rh) {
                 if (y < 10 || y > rh - 11) {
                     for (x in 0 until rw) pixels[y * rw + x] = blendHalf(pixels[y * rw + x], 0xFFFF0033.toInt())
                 }
+            }
+        } else if (wantedStars > 0 && audio.policeChaseActive) {
+            val edgeCol = if (sirenPhase == 0) 0xFF0055FF.toInt() else 0xFFFF0044.toInt()
+            for (y in 0 until rh) {
+                for (x in 0..4) pixels[y * rw + x] = blendHalf(pixels[y * rw + x], edgeCol)
+                for (x in rw - 5 until rw) pixels[y * rw + x] = blendHalf(pixels[y * rw + x], edgeCol)
             }
         }
 
@@ -2975,52 +2395,48 @@ class GameEngine(private val appContext: Context) {
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
     }
 
-    private fun drawWeaponHud() {
+    private fun drawHighResWeaponHud() {
         val w = currentWeapon()
         val sp = art.weaponSprites[w.type] ?: return
-        val scale = 2
-        val drawW = art.wpSize * scale
-        val drawH = art.wpSize * scale
+        val drawW = 192
+        val drawH = 144
 
         val bobX = (sin(weaponBobPhase) * 11f * weaponBobAmount).toInt()
         val bobY = (abs(cos(weaponBobPhase)) * 8f * weaponBobAmount).toInt()
-        val recoilY = (recoilAmount * 16f).toInt()
-        val reloadDip = if (reloadTimer > 0f) (sin((reloadTimer / w.reloadSec) * PI).toFloat() * 52f).toInt() else 0
+        val recoilY = (recoilAmount * 18f).toInt()
+        val reloadDip = if (reloadTimer > 0f) (sin((reloadTimer / w.reloadSec) * PI).toFloat() * 64f).toInt() else 0
 
         val baseX = (rw - drawW) / 2 + bobX
-        val baseY = rh - drawH + 12 + bobY + recoilY + reloadDip
+        val baseY = rh - drawH + 14 + bobY + recoilY + reloadDip
 
         if (muzzleFlashTimer > 0f) {
-            val mfScale = 2
-            val mfW = 32 * mfScale
+            val mfW = 72
             val mfX = (rw - mfW) / 2 + bobX
-            val mfY = baseY - 24
-            for (sy in 0 until 32) {
-                for (sx in 0 until 32) {
-                    val col = art.muzzleFlashSprite[sy * 32 + sx]
-                    if ((col ushr 24) == 0) continue
-                    for (dy in 0 until mfScale) {
-                        for (dx in 0 until mfScale) {
-                            val px = mfX + sx * mfScale + dx
-                            val py = mfY + sy * mfScale + dy
-                            if (px in 0 until rw && py in 0 until rh) pixels[py * rw + px] = col
-                        }
-                    }
+            val mfY = baseY - 26
+            for (dy in 0 until mfW) {
+                val py = mfY + dy
+                if (py !in 0 until rh) continue
+                val sy = (dy * 48 / mfW).coerceIn(0, 47)
+                for (dx in 0 until mfW) {
+                    val px = mfX + dx
+                    if (px !in 0 until rw) continue
+                    val sx = (dx * 48 / mfW).coerceIn(0, 47)
+                    val col = art.muzzleFlashSprite[sy * 48 + sx]
+                    if ((col ushr 24) != 0) pixels[py * rw + px] = col
                 }
             }
         }
 
-        for (sy in 0 until art.wpSize) {
-            for (sx in 0 until art.wpSize) {
-                val col = sp[sy * art.wpSize + sx]
-                if ((col ushr 24) == 0) continue
-                for (dy in 0 until scale) {
-                    for (dx in 0 until scale) {
-                        val px = baseX + sx * scale + dx
-                        val py = baseY + sy * scale + dy
-                        if (px in 0 until rw && py in 0 until rh) pixels[py * rw + px] = col
-                    }
-                }
+        for (dy in 0 until drawH) {
+            val py = baseY + dy
+            if (py !in 0 until rh) continue
+            val sy = (dy * art.wpH / drawH).coerceIn(0, art.wpH - 1)
+            for (dx in 0 until drawW) {
+                val px = baseX + dx
+                if (px !in 0 until rw) continue
+                val sx = (dx * art.wpW / drawW).coerceIn(0, art.wpW - 1)
+                val col = sp[sy * art.wpW + sx]
+                if ((col ushr 24) != 0) pixels[py * rw + px] = col
             }
         }
     }
@@ -3030,7 +2446,7 @@ class GameEngine(private val appContext: Context) {
         val bodyCol = (0xFF shl 24) or (m.bodyR shl 16) or (m.bodyG shl 8) or m.bodyB
         val bodyDark = (0xFF shl 24) or ((m.bodyR / 2) shl 16) or ((m.bodyG / 2) shl 8) or (m.bodyB / 2)
         val accentCol = (0xFF shl 24) or (m.accentR shl 16) or (m.accentG shl 8) or m.accentB
-        val shakeY = (sin(weaponBobPhase) * 2.2f * (abs(vehicleSpeed) / 10f).coerceIn(0f, 1f)).toInt()
+        val shakeY = (sin(weaponBobPhase) * 2.5f * (abs(vehicleSpeed) / 12f).coerceIn(0f, 1f)).toInt()
 
         val hoodTop = rh - 74 + shakeY
         val dashTop = rh - 52 + shakeY
@@ -3072,9 +2488,9 @@ class GameEngine(private val appContext: Context) {
             }
         }
 
-        val rpmRatio = (abs(vehicleSpeed) / m.maxSpeed).coerceIn(0f, 1.15f)
-        val gaugeX0 = rw / 2 - 58
-        val gaugeW = 116
+        val rpmRatio = (abs(vehicleSpeed) / m.maxSpeed).coerceIn(0f, 1.2f)
+        val gaugeX0 = rw / 2 - 62
+        val gaugeW = 124
         val gaugeY = (dashTop + 9).coerceIn(0, rh - 10)
         val filledW = (gaugeW * min(1f, rpmRatio)).toInt()
         for (y in gaugeY until gaugeY + 7) {
@@ -3105,9 +2521,7 @@ class GameEngine(private val appContext: Context) {
                 val px = (cx + dx).coerceIn(0, rw - 1)
                 for (oy in -3..3) {
                     val yy = py + oy
-                    if (yy in 0 until rh) {
-                        pixels[yy * rw + px] = if (abs(dx) > 54) accentCol else 0xFF2E384D.toInt()
-                    }
+                    if (yy in 0 until rh) pixels[yy * rw + px] = if (abs(dx) > 54) accentCol else 0xFF2E384D.toInt()
                 }
             }
         } else {
@@ -3148,12 +2562,17 @@ class GameEngine(private val appContext: Context) {
         }
     }
 
+    // ==================== HUD SNAPSHOT & PERSISTENCE ====================
+
     fun buildSnapshot(): HudSnapshot {
         val w = currentWeapon()
         val target = findTargetedEnemy()
+        val district = city.districtAt(playerX, playerY)
         val hour = (worldMinutes / 60f).toInt() % 24
         val min = (worldMinutes % 60f).toInt()
         val timeStr = String.format(Locale.US, "%02d:%02d", hour, min)
+        val gigDist = hypot(activeGig.targetX - playerX, activeGig.targetY - playerY).roundToInt() * 3
+        val chaseCount = aiVehicles.count { it.alive && (it.role == AiCarRole.NCPD_CHASE || it.role == AiCarRole.MAXTAC_CHASE) }
         return HudSnapshot(
             hp = hp,
             maxHp = computedMaxHp(),
@@ -3174,18 +2593,25 @@ class GameEngine(private val appContext: Context) {
             scrapCount = scrapCount,
             medkits = medkits,
             kills = kills,
+            carsDestroyed = carsDestroyed,
             weaponName = w.name,
             weaponType = w.type,
+            weaponTier = w.upgradeLevel,
             ammoInMag = w.ammoInMag,
             reserveAmmo = w.reserveAmmo,
             reloading = reloadTimer > 0f,
             wantedStars = wantedStars,
             wantedHeat = wantedHeat,
             wantedPhase = wantedPhase,
+            chasingPoliceCars = chaseCount,
             inVehicle = inVehicle,
             activeVehicle = activeVehicleModel,
-            vehicleSpeedKmh = (abs(vehicleSpeed) * 20f).roundToInt(),
+            vehicleHp = vehicleHp,
+            vehicleMaxHp = computedVehicleMaxHp(),
+            vehicleSpeedKmh = (abs(vehicleSpeed) * 19f).roundToInt(),
             nitroActive = nitroTimer > 0f,
+            districtName = district.titleHe,
+            districtColor = district.accentColor,
             muted = audio.muted,
             rainEnabled = rainEnabled,
             timeOfDayStr = timeStr,
@@ -3193,7 +2619,9 @@ class GameEngine(private val appContext: Context) {
             activeGigTitle = activeGig.title,
             activeGigDesc = activeGig.desc,
             activeGigProgress = if (activeGig.completed) "הושלם ✓" else "${activeGig.progress}/${activeGig.goal}",
+            gigDistanceMeters = gigDist,
             nearStation = nearestStation(),
+            nearAiCarLabel = nearestAiCarLabel(),
             targetedEnemyName = target?.role?.labelHe,
             targetedEnemyHp = target?.hp ?: 0,
             targetedEnemyMaxHp = target?.maxHp ?: 1,
@@ -3202,6 +2630,7 @@ class GameEngine(private val appContext: Context) {
             hpUpgradeLevel = hpUpgradeLevel,
             ramUpgradeLevel = ramUpgradeLevel,
             sandyUpgradeLevel = sandyUpgradeLevel,
+            vehicleArmorLevel = vehicleArmorLevel,
             cyberCapacityUsed = cyberCapacityUsed(),
             cyberCapacityMax = cyberCapacityMax,
             playerDead = playerDead,
@@ -3211,7 +2640,7 @@ class GameEngine(private val appContext: Context) {
 
     fun saveProgress() {
         try {
-            val sp = appContext.getSharedPreferences("cyberdoom_save", Context.MODE_PRIVATE)
+            val sp = appContext.getSharedPreferences("cybercity_openworld_v3", Context.MODE_PRIVATE)
             val ed = sp.edit()
             ed.putInt("credits", credits)
             ed.putInt("sc", streetCred)
@@ -3219,13 +2648,18 @@ class GameEngine(private val appContext: Context) {
             ed.putInt("scrap", scrapCount)
             ed.putInt("medkits", medkits)
             ed.putInt("kills", kills)
+            ed.putInt("carsDest", carsDestroyed)
             ed.putInt("hpUpg", hpUpgradeLevel)
             ed.putInt("ramUpg", ramUpgradeLevel)
             ed.putInt("sandyUpg", sandyUpgradeLevel)
+            ed.putInt("vehArmUpg", vehicleArmorLevel)
             ed.putInt("capMax", cyberCapacityMax)
             ed.putString("activeVeh", activeVehicleModel.name)
             for (v in VehicleModel.values()) ed.putBoolean("veh_${v.name}", ownedVehicles.contains(v))
-            for (w in weapons) ed.putBoolean("w_${w.type.name}", w.owned)
+            for (w in weapons) {
+                ed.putBoolean("w_${w.type.name}", w.owned)
+                ed.putInt("wu_${w.type.name}", w.upgradeLevel)
+            }
             for (c in cyberware) {
                 ed.putBoolean("c_o_${c.id}", c.owned)
                 ed.putBoolean("c_e_${c.id}", c.equipped)
@@ -3238,24 +2672,29 @@ class GameEngine(private val appContext: Context) {
 
     private fun loadProgress() {
         try {
-            val sp = appContext.getSharedPreferences("cyberdoom_save", Context.MODE_PRIVATE)
+            val sp = appContext.getSharedPreferences("cybercity_openworld_v3", Context.MODE_PRIVATE)
             if (!sp.contains("credits")) return
-            credits = sp.getInt("credits", 500)
+            credits = sp.getInt("credits", 650)
             streetCred = sp.getInt("sc", 1)
             scXp = sp.getInt("scXp", 0)
             scrapCount = sp.getInt("scrap", 0)
-            medkits = sp.getInt("medkits", 2)
+            medkits = sp.getInt("medkits", 3)
             kills = sp.getInt("kills", 0)
+            carsDestroyed = sp.getInt("carsDest", 0)
             hpUpgradeLevel = sp.getInt("hpUpg", 0)
             ramUpgradeLevel = sp.getInt("ramUpg", 0)
             sandyUpgradeLevel = sp.getInt("sandyUpg", 0)
-            cyberCapacityMax = sp.getInt("capMax", 45)
+            vehicleArmorLevel = sp.getInt("vehArmUpg", 0)
+            cyberCapacityMax = sp.getInt("capMax", 50)
             val savedVeh = sp.getString("activeVeh", VehicleModel.QUADRA_VTECH.name)
             activeVehicleModel = VehicleModel.values().firstOrNull { it.name == savedVeh } ?: VehicleModel.QUADRA_VTECH
             for (v in VehicleModel.values()) {
                 if (sp.getBoolean("veh_${v.name}", v == VehicleModel.QUADRA_VTECH)) ownedVehicles.add(v)
             }
-            for (w in weapons) w.owned = sp.getBoolean("w_${w.type.name}", w.owned)
+            for (w in weapons) {
+                w.owned = sp.getBoolean("w_${w.type.name}", w.owned)
+                w.upgradeLevel = sp.getInt("wu_${w.type.name}", 0)
+            }
             for (c in cyberware) {
                 c.owned = sp.getBoolean("c_o_${c.id}", c.owned)
                 c.equipped = sp.getBoolean("c_e_${c.id}", c.equipped)
